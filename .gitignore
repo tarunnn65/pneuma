@@ -1,0 +1,29 @@
+# --- Data: scans and annotations never go into git (full LIDC-IDRI is ~120 GB) ---
+data/
+*.dcm
+*.mhd
+*.raw
+*.nii
+*.nii.gz
+*.npy
+*.npz
+
+# --- Local settings, e.g. the path to the data folder ---
+.env
+
+# --- Python ---
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ipynb_checkpoints/
+
+# --- Model weights and checkpoints ---
+*.pt
+*.pth
+*.ckpt
+
+# --- Editors and OS ---
+.DS_Store
+.vscode/
+.idea/

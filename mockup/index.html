@@ -1,0 +1,533 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Pneuma — mockup</title>
+<style>
+  :root {
+    --bg: #0b0e11; --panel: #12161b; --line: #232a32;
+    --text: #d7dee6; --muted: #7d8996;
+    --mark: #ffd166; --sel: #ff7a59;
+  }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; margin: 0; }
+  body {
+    display: grid; grid-template-rows: auto 1fr auto;
+    background: var(--bg); color: var(--text);
+    font: 14px/1.4 system-ui, sans-serif;
+  }
+  header {
+    display: flex; flex-wrap: wrap; align-items: center; gap: 12px;
+    padding: 10px 16px; border-bottom: 1px solid var(--line);
+  }
+  .brand { font-weight: 650; font-size: 16px; letter-spacing: 0.02em; }
+  .badge { font-size: 12px; color: var(--mark); border: 1px solid #5c4a1c; border-radius: 99px; padding: 2px 10px; }
+  select, .seg button {
+    background: var(--panel); color: var(--text); font: inherit;
+    border: 1px solid var(--line); border-radius: 6px; padding: 5px 10px;
+  }
+  .seg { margin-left: auto; display: flex; }
+  .seg button:first-child { border-radius: 6px 0 0 6px; }
+  .seg button:last-child { border-radius: 0 6px 6px 0; border-left: 0; }
+  .seg button.on { background: #24303a; }
+  .seg button:disabled { color: var(--muted); }
+
+  main { display: grid; grid-template-columns: 1fr 300px; min-height: 0; }
+  .viewport { position: relative; min-height: 0; }
+  .viewport canvas { position: absolute; inset: 0; width: 100%; height: 100%; touch-action: none; cursor: grab; }
+  .hint { position: absolute; left: 14px; top: 12px; color: var(--muted); font-size: 12px; pointer-events: none; }
+
+  aside { background: var(--panel); border-left: 1px solid var(--line); overflow: auto; }
+  aside h2 { margin: 0; padding: 12px 14px 8px; font-size: 12px; font-weight: 600; color: var(--muted); text-transform: uppercase; letter-spacing: 0.08em; }
+  .nodule {
+    display: grid; grid-template-columns: 30px 58px 1fr 34px; align-items: center; gap: 8px;
+    width: 100%; padding: 9px 14px; text-align: left;
+    background: none; color: inherit; font: inherit; border: 0; border-left: 3px solid transparent; cursor: pointer;
+  }
+  .nodule:hover { background: #171c22; }
+  .nodule.on { background: #1b2128; border-left-color: var(--sel); }
+  .nodule .id { font-weight: 600; }
+  .nodule .meta { color: var(--muted); font-size: 12px; }
+  .nodule .conf { font-variant-numeric: tabular-nums; text-align: right; }
+  .bar { height: 5px; background: var(--line); border-radius: 3px; overflow: hidden; }
+  .bar i { display: block; height: 100%; background: var(--mark); }
+  .detail { border-top: 1px solid var(--line); padding-bottom: 14px; }
+  .detail p { margin: 0; padding: 0 14px 10px; color: var(--muted); }
+  .slices { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; padding: 0 14px; }
+  .slices figure { margin: 0; }
+  .slices canvas { display: block; width: 100%; aspect-ratio: 1; border-radius: 6px; }
+  .slices figcaption { padding-top: 4px; color: var(--muted); font-size: 12px; }
+  .scrub { display: block; padding: 10px 14px 0; color: var(--muted); font-size: 12px; }
+  .scrub input { display: block; width: 100%; margin: 6px 0 0; accent-color: var(--mark); }
+  .legend { position: absolute; left: 14px; bottom: 12px; display: flex; align-items: center; gap: 8px; color: var(--muted); font-size: 12px; pointer-events: none; }
+  .legend[hidden] { display: none; }
+  .about { border-top: 1px solid var(--line); padding-bottom: 6px; }
+  .about h2 { display: flex; justify-content: space-between; align-items: center; }
+  .about p { margin: 0; padding: 0 14px 10px; color: var(--muted); font-size: 13px; }
+  .about p.lead { color: var(--text); }
+  .about small { color: var(--muted); font-size: 11px; font-variant-numeric: tabular-nums; }
+  .optB { display: flex; align-items: center; gap: 5px; text-transform: none; letter-spacing: 0; font-weight: 400; cursor: pointer; }
+  .optB input { margin: 0; accent-color: var(--mark); }
+  .card { margin: 0 14px 10px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px; }
+  .card p { padding: 4px 0 0; }
+  .card .big { font-size: 18px; font-weight: 600; font-variant-numeric: tabular-nums; }
+  .dots { color: var(--mark); letter-spacing: 2px; margin-right: 6px; }
+  .feats { margin: 0 14px 10px; border-top: 1px solid var(--line); }
+  .feats details { border-bottom: 1px solid var(--line); }
+  .feats summary, .feats .head {
+    display: grid; grid-template-columns: 0.9fr 1.1fr 1.1fr; gap: 6px;
+    padding: 7px 0; font-size: 13px; list-style: none; cursor: pointer;
+  }
+  .feats summary::-webkit-details-marker { display: none; }
+  .feats summary span:first-child { text-decoration: underline dotted var(--muted); text-underline-offset: 3px; }
+  .feats .head { color: var(--muted); font-size: 11px; text-transform: uppercase; letter-spacing: 0.06em; cursor: default; }
+  .feats details p { padding: 0 0 8px; font-size: 12px; }
+  .feats.noB summary, .feats.noB .head { grid-template-columns: 0.9fr 2.2fr; }
+  .feats.noB .b { display: none; }
+  .diff { color: var(--sel); }
+  .focus { position: absolute; left: 14px; top: 34px; display: flex; align-items: center; gap: 4px; font-size: 12px; color: var(--muted); }
+  .focus span { margin-right: 4px; }
+  .focus button {
+    background: none; color: var(--muted); font: inherit; cursor: pointer;
+    border: 1px dashed var(--line); border-radius: 5px; padding: 2px 8px;
+  }
+  .focus button.on { color: var(--text); border-color: var(--muted); }
+  .legend i { width: 90px; height: 6px; border-radius: 3px; background: linear-gradient(90deg, rgb(60,80,100), rgb(255,120,40), rgb(255,235,170)); }
+
+  footer { padding: 8px 16px; border-top: 1px solid var(--line); color: var(--muted); font-size: 12px; }
+
+  @media (max-width: 720px) {
+    body { height: auto; min-height: 100%; }
+    main { grid-template-columns: 1fr; grid-template-rows: 58vh auto; }
+    aside { border-left: 0; border-top: 1px solid var(--line); }
+  }
+</style>
+</head>
+<body>
+
+<header>
+  <span class="brand">Pneuma</span>
+  <select id="scan" aria-label="Example scan"></select>
+  <span class="badge">Mockup · all data invented</span>
+  <div class="seg" role="group" aria-label="View">
+    <button id="anatomy" class="on">Anatomy</button>
+    <button id="model">Model</button>
+  </div>
+</header>
+
+<main>
+  <section class="viewport">
+    <canvas id="vol"></canvas>
+    <div class="hint">Drag to rotate · scroll to zoom · click a marker</div>
+    <!-- Temporary: compares focus behaviours. Remove once one is chosen. -->
+    <div class="focus" role="group" aria-label="Focus behaviour on select (temporary)">
+      <span>Focus on select:</span>
+      <button data-focus="rotate" class="on">Rotate to face</button>
+      <button data-focus="zoom">Zoom in</button>
+      <button data-focus="none">Highlight only</button>
+    </div>
+    <div class="legend" id="legend" hidden>low <i></i> high · saliency (illustrative, invented)</div>
+  </section>
+
+  <aside>
+    <h2>Nodules (<span id="count">0</span>)</h2>
+    <div id="list"></div>
+    <div class="about" id="about"></div>
+    <div class="detail">
+      <h2>Slices</h2>
+      <p id="detail"></p>
+      <div class="slices">
+        <figure><canvas id="axial" width="300" height="300"></canvas><figcaption>Axial (from the feet)</figcaption></figure>
+        <figure><canvas id="coronal" width="300" height="300"></canvas><figcaption>Coronal (from the front)</figcaption></figure>
+      </div>
+      <label class="scrub"><span id="sliceLabel"></span><input id="slice" type="range" min="0" max="132" value="66"></label>
+    </div>
+  </aside>
+</main>
+
+<footer>Educational and ML-transparency tool. Not a medical device: not for diagnosis, screening or clinical decisions.</footer>
+
+<script>
+// ---------- Invented data: positions, scores and sizes are all made up ----------
+// p = [x, y, z] in a unit-ish box. +x is screen right, +y is up (towards the head),
+// +z is towards the viewer (the patient's front).
+// rad = what the LIDC-IDRI radiologists said (option A): [how many of 4 marked it, then for each feature
+//       in FEATS order: [majority answer, how many agreed]]. [0] means no radiologist marked it.
+// ml  = option B, a second model's estimate per feature: [answer, model score].
+const SCANS = {
+  'Example 1 · LIDC-IDRI': [
+    { id: 'N1', p: [-0.52,  0.38,  0.10], conf: 0.94, mm: 8.2,
+      rad: [4, ['Solid', 4], ['None', 4], ['Some', 2], ['Sharp', 3]],
+      ml: [['Solid', 0.91], ['None', 0.95], ['Some', 0.52], ['Sharp', 0.68]] },
+    { id: 'N2', p: [ 0.58, -0.10, -0.18], conf: 0.81, mm: 5.6,
+      rad: [3, ['Part-solid', 2], ['None', 3], ['None', 3], ['Blurred', 2]],
+      ml: [['Part-solid', 0.55], ['None', 0.97], ['None', 0.81], ['Blurred', 0.60]] },
+    { id: 'N3', p: [-0.40, -0.42,  0.22], conf: 0.57, mm: 4.1,
+      rad: [1, ['Ground-glass', 1], ['None', 1], ['None', 1], ['Blurred', 1]],
+      ml: [['Ground-glass', 0.62], ['None', 0.98], ['None', 0.90], ['Blurred', 0.74]] },
+    { id: 'N4', p: [ 0.62,  0.45,  0.05], conf: 0.32, mm: 3.4,
+      rad: [0],
+      ml: [['Solid', 0.48], ['None', 0.70], ['None', 0.88], ['Sharp', 0.51]] },
+  ],
+  'Example 2 · LIDC-IDRI': [
+    { id: 'N1', p: [ 0.45,  0.10, -0.20], conf: 0.88, mm: 6.9,
+      rad: [4, ['Solid', 4], ['Present', 3], ['None', 4], ['Sharp', 4]],
+      ml: [['Solid', 0.94], ['Present', 0.81], ['None', 0.92], ['Sharp', 0.85]] },
+    { id: 'N2', p: [-0.60, -0.20, -0.10], conf: 0.41, mm: 3.8,
+      rad: [2, ['Ground-glass', 2], ['None', 2], ['None', 2], ['Blurred', 2]],
+      ml: [['Part-solid', 0.44], ['None', 0.96], ['None', 0.85], ['Blurred', 0.66]] },
+  ],
+  'Example 3 · LIDC-IDRI': [
+    { id: 'N1', p: [-0.45,  0.60,  0.00], conf: 0.97, mm: 11.3,
+      rad: [4, ['Solid', 4], ['None', 4], ['Marked', 3], ['Blurred', 2]],
+      ml: [['Solid', 0.95], ['None', 0.97], ['Marked', 0.71], ['Blurred', 0.57]] },
+    { id: 'N2', p: [ 0.70, -0.45,  0.10], conf: 0.66, mm: 4.7,
+      rad: [2, ['Solid', 2], ['None', 2], ['None', 2], ['Sharp', 2]],
+      ml: [['Solid', 0.77], ['None', 0.94], ['None', 0.89], ['Sharp', 0.73]] },
+    { id: 'N3', p: [-0.35, -0.05, -0.25], conf: 0.29, mm: 3.1,
+      rad: [0],
+      ml: [['Ground-glass', 0.39], ['None', 0.91], ['None', 0.93], ['Blurred', 0.58]] },
+  ],
+};
+
+// Plain-language definitions shown when a feature row is tapped.
+const FEATS = [
+  ['Texture', 'How dense the nodule looks. Solid ones are as bright as muscle. Ground-glass ones are a faint haze you can still see vessels through. Part-solid ones have both.'],
+  ['Calcium', 'Calcium deposits inside the nodule. On CT they look as bright as bone.'],
+  ['Spiculation', 'Thin spikes running out from the edge, giving the nodule a star-like outline.'],
+  ['Margin', 'How crisp the edge is: sharp, or blurred into the lung around it.'],
+];
+// Invented. In the real tool this comes from evaluation: of the test-set detections in each score band,
+// what share matched a real nodule. It turns the raw score into a sentence a newcomer can read.
+const CALIB = [[0.9, '0.9 or more', 92], [0.7, '0.7 to 0.9', 71], [0.5, '0.5 to 0.7', 44], [0, 'under 0.5', 18]];
+
+// ---------- Fake lungs: random points kept only if they fall inside a lung shape ----------
+function inLung(x, y, z) {
+  if (y < -0.7) return false;                        // flat base, where the diaphragm sits
+  const cx = x < 0 ? -0.5 : 0.5;                     // one lung each side of the midline
+  const k = y > 0 ? 1 - 0.5 * (y / 0.9) ** 2 : 1;    // narrow towards the apex
+  if (((x - cx) / (0.4 * k)) ** 2 + (y / 0.9) ** 2 + (z / (0.45 * k)) ** 2 > 1) return false;
+  // Cardiac notch: the heart takes a bite out of the patient's left lung (screen right).
+  return x < 0 || Math.hypot(x - 0.12, y + 0.3, z - 0.15) > 0.42;
+}
+const cloud = [];
+while (cloud.length < 7000) {
+  const p = [Math.random() * 2 - 1, Math.random() * 1.6 - 0.7, Math.random() - 0.5];
+  if (inLung(...p)) cloud.push(p);
+}
+
+// ---------- State ----------
+const cv = document.getElementById('vol'), ctx = cv.getContext('2d');
+const css = name => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+const MARK = css('--mark'), SEL = css('--sel');
+let W = 0, H = 0;                       // canvas size in CSS pixels
+let yaw = 0.4, pitch = 0.15, zoom = 1;  // camera
+let targetYaw = null;                   // set while easing towards a selected nodule
+const HOME = [0, 0.1, 0];               // the world point the camera looks at in the overview
+let center = [...HOME];                 // the world point currently at the middle of the screen
+let targetCam = null;                   // { center, zoom } while easing in or out ("zoom" focus mode)
+let focusMode = 'rotate';               // 'rotate' | 'zoom' | 'none'  (temporary comparison switch)
+let nodules = [], selected = null, dirty = true;
+let mode = 'anatomy';                   // 'anatomy' or 'model'
+const TAU = 2 * Math.PI;
+
+// ---------- Slices: a pretend stack of 133 axial slices, index 0 at the top of the lungs ----------
+const SLICES = 133;
+const sliceToY = i => 0.9 - i / (SLICES - 1) * 1.6;
+const yToSlice = y => Math.round((0.9 - y) / 1.6 * (SLICES - 1));
+const slider = document.getElementById('slice');
+let sliceY = sliceToY(+slider.value);   // height of the axial slice currently shown
+
+// ---------- Fake saliency: a Gaussian blob around each nodule. The real thing comes from the model. ----------
+const SIGMA = 0.16;
+const sal = new Float32Array(cloud.length);          // one value in [0, 1] per cloud point
+const salient = () => selected ? [selected] : nodules;
+function updateSaliency() {
+  cloud.forEach((p, i) => {
+    sal[i] = Math.max(0, ...salient().map(n =>
+      Math.exp(-((p[0] - n.p[0]) ** 2 + (p[1] - n.p[1]) ** 2 + (p[2] - n.p[2]) ** 2) / (2 * SIGMA ** 2))));
+  });
+}
+// Colour ramp: dim blue-grey -> orange -> pale yellow, precomputed as 16 CSS colours.
+const STOPS = [[60, 80, 100], [255, 120, 40], [255, 235, 170]];
+const RAMP = Array.from({ length: 16 }, (_, k) => {
+  const u = Math.min(k / 15, 0.999) * 2, i = Math.floor(u), f = u - i;
+  return `rgb(${STOPS[i].map((c, j) => Math.round(c + (STOPS[i + 1][j] - c) * f)).join(',')})`;
+});
+
+// Draws a cartoon CT slice into a 150x150 drawing area: grey body, dark air-filled lungs, bright nodules.
+// axis 1 = axial (constant y), axis 2 = coronal (constant z); `at` is where the plane sits on that axis.
+function drawSlice(canvas, axis, at) {
+  const c = canvas.getContext('2d'), S = 68, mid = 75;
+  const u = p => mid + p[0] * S;                                     // image x is always patient x
+  const v = p => axis === 1 ? mid - p[2] * S : mid - (p[1] - 0.1) * S;  // image y: front at top, or head at top
+  c.setTransform(2, 0, 0, 2, 0, 0);                                  // 300px backing store, 150 drawing units
+  c.fillStyle = '#000'; c.fillRect(0, 0, 150, 150);
+  c.fillStyle = '#596069';                                           // soft tissue of the chest
+  c.beginPath(); c.ellipse(mid, mid, 1.05 * S, (axis === 1 ? 0.68 : 1) * S, 0, 0, TAU); c.fill();
+  c.fillStyle = '#0d1114';                                           // lung: mostly air, so nearly black
+  for (const p of cloud) {
+    if (Math.abs(p[axis] - at) < 0.05) { c.beginPath(); c.arc(u(p), v(p), 4, 0, TAU); c.fill(); }
+  }
+  if (axis === 1) {                                                  // spine: bone is bright, at the back
+    c.fillStyle = '#e9edf0'; c.beginPath(); c.arc(mid, mid + 0.52 * S, 7, 0, TAU); c.fill();
+  } else {                                                           // line showing where the axial slice cuts
+    c.strokeStyle = '#6b7c8c'; c.lineWidth = 0.8; c.setLineDash([3, 3]);
+    c.beginPath(); c.moveTo(0, v([0, sliceY, 0])); c.lineTo(150, v([0, sliceY, 0])); c.stroke();
+    c.setLineDash([]);
+  }
+  for (const n of nodules) {
+    const off = Math.abs(n.p[axis] - at), x = u(n.p), y = v(n.p), r = n.mm * 0.45;
+    if (mode === 'model' && salient().includes(n)) {                 // heat fades as the plane moves away
+      const a = Math.exp(-(off ** 2) / (2 * SIGMA ** 2)), g = c.createRadialGradient(x, y, 0, x, y, 26);
+      g.addColorStop(0, `rgba(255,235,170,${0.9 * a})`);
+      g.addColorStop(0.4, `rgba(255,120,40,${0.55 * a})`);
+      g.addColorStop(1, 'rgba(255,120,40,0)');
+      c.fillStyle = g; c.fillRect(x - 26, y - 26, 52, 52);
+    }
+    if (off < 0.05) {                                                // the plane passes through this nodule
+      c.fillStyle = '#e9edf0'; c.beginPath(); c.arc(x, y, r, 0, TAU); c.fill();
+      c.strokeStyle = n === selected ? SEL : MARK; c.lineWidth = 1.2;
+      c.beginPath(); c.arc(x, y, r + 5, 0, TAU); c.stroke();
+    }
+  }
+  c.fillStyle = '#7d8996'; c.font = '9px system-ui';                 // patient's right is on the image's left
+  c.fillText('R', 4, 12); c.fillText('L', 140, 12);
+}
+
+function renderSlices() {
+  drawSlice(document.getElementById('axial'), 1, sliceY);
+  drawSlice(document.getElementById('coronal'), 2, selected ? selected.p[2] : 0);
+  document.getElementById('sliceLabel').textContent = `Axial slice ${+slider.value + 1} / ${SLICES}`;
+}
+
+// ---------- Camera: rotate about the vertical axis (yaw), then tilt (pitch), then drop z ----------
+function projector() {
+  const cy = Math.cos(yaw), sy = Math.sin(yaw), cp = Math.cos(pitch), sp = Math.sin(pitch);
+  const s = zoom * Math.min(W, H) * 0.48;
+  return ([x, y, z]) => {
+    x -= center[0]; y -= center[1]; z -= center[2];   // rotate about the look-at point, not the origin
+    const x1 = x * cy + z * sy, z1 = -x * sy + z * cy;
+    const y1 = y * cp - z1 * sp, depth = y * sp + z1 * cp;
+    return [W / 2 + x1 * s, H / 2 - y1 * s, depth];   // depth > 0 means nearer the viewer
+  };
+}
+
+function draw() {
+  const proj = projector();
+  ctx.clearRect(0, 0, W, H);
+
+  ctx.globalCompositeOperation = 'lighter';           // overlapping dots add up, so dense regions glow
+  ctx.fillStyle = '#8fbfdc';
+  cloud.forEach((p, i) => {
+    const [sx, sy, depth] = proj(p), near = 0.22 + 0.16 * (depth + 1);   // nearer points are brighter
+    if (mode === 'model') {                           // colour by saliency, and make salient points stand out
+      ctx.fillStyle = RAMP[(sal[i] * 15) | 0];
+      ctx.globalAlpha = Math.min(1, near + 0.6 * sal[i]);
+    } else {
+      ctx.globalAlpha = near;
+    }
+    ctx.fillRect(sx, sy, 2, 2);
+  });
+
+  ctx.globalCompositeOperation = 'source-over';
+  ctx.globalAlpha = 1;                                // outline of the axial slice plane
+  ctx.strokeStyle = '#4b5a68'; ctx.lineWidth = 1;
+  ctx.beginPath();
+  for (const [x, z] of [[-0.92, -0.5], [0.92, -0.5], [0.92, 0.5], [-0.92, 0.5]]) {
+    const [sx, sy] = proj([x, sliceY, z]);
+    ctx.lineTo(sx, sy);
+  }
+  ctx.closePath(); ctx.stroke();
+  ctx.font = '12px system-ui';
+  for (const n of nodules) {
+    const [sx, sy, depth] = proj(n.p), on = n === selected, r = 5 + n.mm * 0.8 * zoom;
+    n.screen = [sx, sy];                              // remembered for click hit-testing
+    ctx.globalAlpha = depth < 0 && !on ? 0.45 : 1;    // dim markers on the far side
+    ctx.strokeStyle = ctx.fillStyle = on ? SEL : MARK;
+    ctx.lineWidth = on ? 2.5 : 1.5;
+    ctx.beginPath(); ctx.arc(sx, sy, r, 0, 2 * Math.PI); ctx.stroke();
+    ctx.fillText(n.id, sx + r + 5, sy + 4);
+  }
+  ctx.globalAlpha = 1;
+}
+
+function frame() {
+  if (targetYaw !== null) {
+    const diff = Math.atan2(Math.sin(targetYaw - yaw), Math.cos(targetYaw - yaw));  // shortest way round
+    yaw += diff * 0.12;
+    dirty = true;
+    if (Math.abs(diff) < 0.005) targetYaw = null;
+  }
+  if (targetCam) {                                    // ease the look-at point and zoom together
+    let left = Math.abs(targetCam.zoom - zoom);
+    zoom += (targetCam.zoom - zoom) * 0.12;
+    center = center.map((c, i) => {
+      left += Math.abs(targetCam.center[i] - c);
+      return c + (targetCam.center[i] - c) * 0.12;
+    });
+    dirty = true;
+    if (left < 0.003) targetCam = null;
+  }
+  if (dirty) { draw(); dirty = false; }
+  requestAnimationFrame(frame);
+}
+
+// ---------- Selection and side panel ----------
+function select(n) {
+  selected = n;
+  if (n) {
+    if (focusMode === 'rotate') targetYaw = Math.atan2(-n.p[0], n.p[2]);  // yaw that turns it to face the viewer
+    if (focusMode === 'zoom') targetCam = { center: [...n.p], zoom: 2 };  // centre it and move in, no rotation
+    slider.value = yToSlice(n.p[1]);                  // jump the axial slice to the nodule
+    sliceY = sliceToY(+slider.value);
+  } else if (focusMode === 'zoom') {
+    targetCam = { center: [...HOME], zoom: 1 };       // deselecting pulls back out to the overview
+  }
+  updateSaliency();
+  renderPanel();
+  renderSlices();
+  dirty = true;
+}
+
+function setMode(m) {
+  mode = m;
+  for (const id of ['anatomy', 'model']) document.getElementById(id).classList.toggle('on', id === m);
+  document.getElementById('legend').hidden = m !== 'model';
+  renderSlices();
+  dirty = true;
+}
+
+function renderPanel() {
+  document.getElementById('count').textContent = nodules.length;
+  document.getElementById('list').replaceChildren(...nodules.map(n => {
+    const b = document.createElement('button');
+    b.className = 'nodule' + (n === selected ? ' on' : '');
+    b.innerHTML = `<span class="id">${n.id}</span><span class="meta">${n.mm.toFixed(1)} mm</span>
+      <span class="bar"><i style="width:${n.conf * 100}%"></i></span><span class="conf">${n.conf.toFixed(2)}</span>`;
+    b.onclick = () => select(n);
+    return b;
+  }));
+  renderAbout();
+  document.getElementById('detail').textContent = selected
+    ? `${selected.id}: confidence ${selected.conf.toFixed(2)}, about ${selected.mm.toFixed(1)} mm, axial slice ${yToSlice(selected.p[1]) + 1}.`
+    : 'Drag the slider to scroll through slices, or select a nodule to jump to it.';
+}
+
+// ---------- Nodule details: option A (score meaning + radiologists) and option B (model's feature column) ----------
+let showB = true;                                     // temporary: the "Option B" checkbox
+function renderAbout() {
+  const el = document.getElementById('about'), n = selected;
+  if (!n) {
+    el.innerHTML = `<h2>What you're seeing</h2>
+      <p class="lead">Lungs from a chest CT scan. Each ring is a spot a detection model thinks is a nodule:
+      a small, roundish lump of tissue in the lung.</p>
+      <p>Select one to see how sure the model is, and what the radiologists who read this scan said about it.
+      Pneuma does not judge whether a nodule is harmful.</p>`;
+    return;
+  }
+  const [, band, pct] = CALIB.find(([lo]) => n.conf >= lo);
+  const marked = n.rad[0];
+  const rows = FEATS.map(([name, help], i) => {
+    const [rv, agree] = marked ? n.rad[i + 1] : ['—', 0];
+    const [mv, ms] = n.ml[i];
+    const differs = marked && mv !== rv;               // model disagrees with the radiologists' majority
+    return `<details><summary><span>${name}</span>
+      <span>${rv}${marked ? ` <small>${agree}/${marked}</small>` : ''}</span>
+      <span class="b${differs ? ' diff' : ''}">${differs ? '≠ ' : ''}${mv} <small>${ms.toFixed(2)}</small></span>
+      </summary><p>${help}</p></details>`;
+  }).join('');
+
+  el.innerHTML = `
+    <h2>About ${n.id}<label class="optB"><input type="checkbox" id="optB" ${showB ? 'checked' : ''}> Option B</label></h2>
+    <div class="card">
+      <span class="big">${n.conf.toFixed(2)}</span> detection score
+      <p>How sure the model is that this is a real nodule rather than something nodule-like, such as a
+      blood vessel seen end-on. It is not a measure of risk.</p>
+      <p>On our test scans, ${pct}% of detections scoring ${band} were real nodules.</p>
+    </div>
+    <div class="card">
+      ${marked
+        ? `<span class="dots">${'●'.repeat(marked)}${'○'.repeat(4 - marked)}</span>Marked by ${marked} of 4 radiologists`
+        : `<span class="dots">○○○○</span>Not marked by any radiologist`}
+      <p>${marked
+        ? 'Each scan was read separately by four radiologists. They often disagree, especially on small nodules.'
+        : 'This is probably a false alarm: the model flagged something none of the four readers called a nodule.'}</p>
+    </div>
+    <div class="feats${showB ? '' : ' noB'}">
+      <div class="head"><span>Feature</span><span>Radiologists</span><span class="b">Model (B)</span></div>
+      ${rows}
+    </div>
+    <p>Tap a feature to see what it means.${showB
+      ? ' The Model column is option B: a second model trained to copy the radiologists\' descriptions. ≠ marks where it disagrees with most of them.'
+      : ''} Pneuma does not estimate cancer risk.</p>`;
+  document.getElementById('optB').onchange = e => { showB = e.target.checked; renderAbout(); };
+}
+
+function loadScan(name) {
+  nodules = [...SCANS[name]].sort((a, b) => b.conf - a.conf);
+  select(null);
+}
+
+// ---------- Input ----------
+let drag = null;
+cv.addEventListener('pointerdown', e => {
+  drag = { x: e.clientX, y: e.clientY, moved: 0 };
+  cv.setPointerCapture(e.pointerId);
+});
+cv.addEventListener('pointermove', e => {
+  if (!drag) return;
+  const dx = e.clientX - drag.x, dy = e.clientY - drag.y;
+  drag.x = e.clientX; drag.y = e.clientY; drag.moved += Math.abs(dx) + Math.abs(dy);
+  yaw += dx * 0.01;
+  pitch = Math.max(-1.2, Math.min(1.2, pitch + dy * 0.01));
+  targetYaw = null;                                   // dragging cancels the focus animation
+  dirty = true;
+});
+cv.addEventListener('pointerup', e => {
+  if (drag && drag.moved < 5) {                       // barely moved, so treat it as a click
+    const r = cv.getBoundingClientRect(), mx = e.clientX - r.left, my = e.clientY - r.top;
+    select(nodules.find(n => Math.hypot(n.screen[0] - mx, n.screen[1] - my) < 16) || null);
+  }
+  drag = null;
+});
+cv.addEventListener('wheel', e => {
+  e.preventDefault();
+  zoom = Math.max(0.6, Math.min(3, zoom * Math.exp(-e.deltaY * 0.001)));
+  targetCam = null;                                   // manual zoom cancels the focus animation
+  dirty = true;
+}, { passive: false });
+
+// Keep the canvas backing store matched to its on-screen size and the display's pixel density.
+new ResizeObserver(() => {
+  const dpr = window.devicePixelRatio || 1;
+  W = cv.clientWidth; H = cv.clientHeight;
+  cv.width = W * dpr; cv.height = H * dpr;
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  dirty = true;
+}).observe(cv);
+
+slider.oninput = () => { sliceY = sliceToY(+slider.value); renderSlices(); dirty = true; };
+document.getElementById('anatomy').onclick = () => setMode('anatomy');
+document.getElementById('model').onclick = () => setMode('model');
+
+// Temporary focus switch: reset the camera to the overview so each behaviour starts from the same place,
+// then re-apply the current selection under the new behaviour.
+for (const b of document.querySelectorAll('[data-focus]')) {
+  b.onclick = () => {
+    focusMode = b.dataset.focus;
+    for (const o of document.querySelectorAll('[data-focus]')) o.classList.toggle('on', o === b);
+    yaw = 0.4; pitch = 0.15; zoom = 1; center = [...HOME]; targetYaw = targetCam = null;
+    select(selected);
+  };
+}
+
+const picker = document.getElementById('scan');
+picker.replaceChildren(...Object.keys(SCANS).map(name => new Option(name)));
+picker.onchange = () => loadScan(picker.value);
+loadScan(picker.value);
+frame();
+</script>
+</body>
+</html>
