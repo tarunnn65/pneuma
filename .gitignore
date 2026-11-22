@@ -1,4 +1,4 @@
-# --- Data: scans and annotations never go into git (full LIDC-IDRI is ~120 GB) ---
+# --- Data: scans and annotations never go into git (full LIDC-IDRI is about 133 GB) ---
 data/
 *.dcm
 *.mhd

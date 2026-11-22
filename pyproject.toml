@@ -1,0 +1,7 @@
+# Workspace root. It is not a package itself: it lists the component packages
+# and holds tools shared by all of them. One uv.lock and one .venv for the workspace.
+[tool.uv.workspace]
+members = ["pipeline"]
+
+[dependency-groups]
+dev = ["pytest"]
