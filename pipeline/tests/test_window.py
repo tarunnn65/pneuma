@@ -3,7 +3,7 @@
 import numpy as np
 import pytest
 
-from pneuma_pipeline.window import LUNG, Window, apply_window
+from pneuma_pipeline.window import LUNG, SOFT_TISSUE, Window, apply_window
 
 W = Window(center=0, width=200)  # low edge -100 HU, high edge +100 HU
 
@@ -35,3 +35,11 @@ def test_lung_window_separates_air_lung_and_tissue():
     assert air < lung < tissue          # each step up in density is brighter
     assert lung - air > 0.05            # air and lung are clearly different greys
     assert bone == 1.0                  # bone is above the window: pure white
+
+
+def test_soft_tissue_window_resolves_what_the_lung_window_flattens():
+    blood, muscle = np.array([40.0]), np.array([50.0])
+    lung_gap = apply_window(muscle, LUNG) - apply_window(blood, LUNG)
+    soft_gap = apply_window(muscle, SOFT_TISSUE) - apply_window(blood, SOFT_TISSUE)
+    assert soft_gap[0] > 3 * lung_gap[0]                          # same 10 HU, much bigger brightness step
+    assert apply_window(np.array([-850.0]), SOFT_TISSUE)[0] == 0  # lung is pure black here

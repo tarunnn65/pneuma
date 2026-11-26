@@ -15,7 +15,8 @@ class Window(NamedTuple):
     width: float   # size of the HU range spread from black to white
 
 
-LUNG = Window(center=-600, width=1500)  # shows -1350 to +150 HU: air, lung, and the edge of soft tissue
+LUNG = Window(center=-600, width=1500)        # shows -1350 to +150 HU: air, lung, and the edge of soft tissue
+SOFT_TISSUE = Window(center=40, width=400)    # shows -160 to +240 HU: heart, vessels, muscle; lungs go black
 
 
 def apply_window(hu: np.ndarray, window: Window) -> np.ndarray:
