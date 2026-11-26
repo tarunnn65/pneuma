@@ -5,7 +5,7 @@ import pytest
 import torch
 
 from pneuma_sandbox.baselines import best_cutoff_dice, dice
-from pneuma_sandbox.shapes import CONTRAST, SIZE, ShapesDataset
+from pneuma_sandbox.shapes import CONTRAST, SIZE, FreshShapesDataset, ShapesDataset
 
 
 def stack(ds, n):
@@ -30,6 +30,18 @@ def test_same_seed_and_index_give_the_same_image():
     a, b = ShapesDataset(10, seed=7), ShapesDataset(10, seed=7)
     assert torch.equal(a[4][0], b[4][0]) and torch.equal(a[4][1], b[4][1])
     assert not torch.equal(a[4][0], ShapesDataset(10, seed=8)[4][0])  # other seed, other image
+
+
+def test_fresh_dataset_changes_with_the_epoch_only():
+    ds = FreshShapesDataset(10, seed=0)
+    ds.set_epoch(1)
+    first = ds[4][0]
+    assert torch.equal(ds[4][0], first)               # same epoch: same image
+    ds.set_epoch(2)
+    assert not torch.equal(ds[4][0], first)           # next epoch: a new image
+    ds.set_epoch(1)
+    assert torch.equal(ds[4][0], first)               # and it is reproducible
+    assert not torch.equal(first, ShapesDataset(10, seed=0)[4][0])  # never a fixed-set image
 
 
 def test_index_out_of_range_raises():

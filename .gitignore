@@ -27,3 +27,6 @@ __pycache__/
 .DS_Store
 .vscode/
 .idea/
+
+# Training outputs from the sandbox (weights, logs, plots)
+sandbox/runs/

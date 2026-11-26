@@ -55,8 +55,30 @@ class ShapesDataset(Dataset):
     def __getitem__(self, i: int) -> tuple[torch.Tensor, torch.Tensor]:
         if not 0 <= i < self.n:
             raise IndexError(i)
+        image, mask = make_sample(self._rng(i))
+        return torch.from_numpy(image)[None], torch.from_numpy(mask)[None]  # add channel axis
+
+    def _rng(self, i: int) -> np.random.Generator:
         # A generator seeded from (seed, i): reproducible per item, with no shared state,
         # so items can be loaded in any order or in parallel and still match.
-        rng = np.random.default_rng([self.seed, i])
-        image, mask = make_sample(rng)
-        return torch.from_numpy(image)[None], torch.from_numpy(mask)[None]  # add channel axis
+        return np.random.default_rng([self.seed, i])
+
+
+class FreshShapesDataset(ShapesDataset):
+    """Like ShapesDataset, but `set_epoch(e)` switches to a completely new set of images.
+
+    The training loop calls set_epoch at the start of every epoch, so no training image is
+    ever seen twice and the model cannot memorise its data. Still reproducible: the same
+    (seed, epoch, i) always gives the same image.
+    """
+
+    def __init__(self, n: int, seed: int):
+        super().__init__(n, seed)
+        self.epoch = 0
+
+    def set_epoch(self, epoch: int) -> None:
+        self.epoch = epoch
+
+    def _rng(self, i: int) -> np.random.Generator:
+        # The extra entry makes these streams distinct from every ShapesDataset stream.
+        return np.random.default_rng([self.seed, self.epoch, i, 0])
