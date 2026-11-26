@@ -1,0 +1,15 @@
+# Learning exercises for the 3D refresher. Not part of Pneuma itself:
+# nothing in the product imports this package.
+[project]
+name = "pneuma-sandbox"
+version = "0.1.0"
+description = "Learning code for Pneuma's 3D refresher: a 2D U-Net on synthetic shapes"
+requires-python = ">=3.12"
+dependencies = [
+    "numpy>=2.5.5",
+    "torch>=2.15.0",
+]
+
+[build-system]
+requires = ["uv_build>=0.13.9,<0.14.0"]
+build-backend = "uv_build"
