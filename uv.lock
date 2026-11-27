@@ -933,6 +933,7 @@ name = "pneuma-sandbox"
 version = "0.1.0"
 source = { editable = "sandbox" }
 dependencies = [
+    { name = "matplotlib" },
     { name = "numpy" },
     { name = "scipy" },
     { name = "torch" },
@@ -940,6 +941,7 @@ dependencies = [
 
 [package.metadata]
 requires-dist = [
+    { name = "matplotlib", specifier = ">=3.11.2" },
     { name = "numpy", specifier = ">=2.5.5" },
     { name = "scipy", specifier = ">=1.18.1" },
     { name = "torch", specifier = ">=2.15.0" },
