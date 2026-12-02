@@ -181,3 +181,96 @@ def outline_mask(mark: Mark, volume: CTVolume) -> Mask:
     for k in filled_slices:
         voxels[k - z0] = stack[k][y0:y1 + 1, x0:x1 + 1]
     return Mask((z0, int(y0), int(x0)), voxels, tuple(sorted(gaps)))
+
+
+# --- Step C3: group every reader's marks into lesions ---
+
+POINT_RADIUS_MM = 1.5  # a point mark has no size; a nodule under 3 mm is at most 3 mm across, so half of that
+
+
+@dataclass(frozen=True)
+class Group:
+    """One lesion: at most one mark from each reader."""
+
+    marks: tuple[Mark, ...]                  # one per reader, in reader order
+    duplicates: tuple[Mark, ...]             # extra copies a reader put on the same spot, merged into their mark
+    centre: tuple[float, float, float]       # (z, y, x) in voxels: the mean of the marks' centres
+
+
+def _centre_and_radius(mark: Mark, volume: CTVolume) -> tuple[np.ndarray, float]:
+    """A mark's centre in mm as (z, y, x), and its radius in mm for "closer than the sum of radii"."""
+    dz, dy, dx = volume.spacing
+    z_of = {uid: volume.origin[0] + k * dz for k, uid in enumerate(volume.sop_uids)}
+    to_mm = np.array([dy, dx])
+    if mark.kind != "nodule":
+        r = mark.rois[0]
+        return np.array([z_of[r.sop_uid], *(r.points[0] * to_mm)]), POINT_RADIUS_MM
+    mask = outline_mask(mark, volume)
+    if mask.voxels.any():
+        zz, yy, xx = np.nonzero(mask.voxels)
+        z0, y0, x0 = mask.offset
+        centre = np.array([volume.origin[0] + (zz + z0).mean() * dz, (yy + y0).mean() * dy, (xx + x0).mean() * dx])
+    else:  # an outline so small it encloses nothing: use its edge points
+        pts = np.concatenate([r.points for r in mark.rois])
+        centre = np.array([np.mean([z_of[r.sop_uid] for r in mark.rois]), *(pts.mean(axis=0) * to_mm)])
+    # Half the largest width across any one slice: roughly how LIDC and LUNA16 quote a nodule's diameter.
+    widest = max(
+        np.max(np.linalg.norm((r.points[:, None] - r.points[None]) * to_mm, axis=-1)) for r in mark.rois if r.inclusion
+    )
+    return centre, widest / 2
+
+
+def group_marks(marks: list[Mark], volume: CTVolume) -> list[Group]:
+    """Group all readers' marks (every kind) into lesions, at most one mark per reader per lesion (step C3).
+
+    Two marks can be the same lesion if their centres are closer than the sum of their radii, so big
+    nodules reach further than small ones. Pseudocode:
+        1. Merge duplicates: a reader's point marks of the same kind closer than the sum of radii become one.
+           Outlines are never duplicates: a reader's two outlines that close are two neighbouring nodules.
+        2. List every pair of marks from *different* readers closer than the sum of radii, closest first.
+        3. Start with one group per mark. For each pair in that order, merge the two marks' groups,
+           unless that would put two marks from one reader in the same group.
+    Step 3 never depends on the arbitrary reader order, but it is greedy: an early merge is never undone.
+    It is single linkage: a chain across different readers (1-2 close, 2-3 close, 1-3 far) becomes one
+    lesion. I keep that on purpose, since it is usually several readers placing one blurry lesion slightly apart.
+    The one-per-reader rule is what keeps one reader's two neighbouring nodules apart.
+    """
+    geo = [_centre_and_radius(m, volume) for m in marks]
+    close = lambda i, j: np.linalg.norm(geo[i][0] - geo[j][0]) < geo[i][1] + geo[j][1]  # noqa: E731
+    dist = lambda i, j: float(np.linalg.norm(geo[i][0] - geo[j][0]))  # noqa: E731
+
+    # 1. Duplicates: fold each copy into the earliest mark it is close to (same reader, same kind, points only).
+    #    Every real duplicate I found was a non-nodule point 0-2.7 mm from its twin. Applying the rule to
+    #    outlines would fold a reader's two neighbouring nodules into one, so outlines are left alone.
+    keep, copies = [], {}
+    for i, m in enumerate(marks):
+        twin = None if m.kind == "nodule" else next(
+            (k for k in keep if marks[k].reader == m.reader and marks[k].kind == m.kind and close(k, i)), None)
+        if twin is None:
+            keep.append(i)
+            copies[i] = []
+        else:
+            copies[twin].append(i)
+
+    # 2 and 3. Closest pairs first, never two marks from one reader in a group. Ties break by mark order.
+    group_of = {i: i for i in keep}
+    members = {i: [i] for i in keep}
+    pairs = sorted((dist(i, j), i, j) for a, i in enumerate(keep) for j in keep[a + 1:]
+                   if marks[i].reader != marks[j].reader and close(i, j))
+    for _, i, j in pairs:
+        gi, gj = group_of[i], group_of[j]
+        if gi == gj or {marks[k].reader for k in members[gi]} & {marks[k].reader for k in members[gj]}:
+            continue
+        for k in members[gj]:
+            group_of[k] = gi
+        members[gi] += members.pop(gj)
+
+    dz, dy, dx = volume.spacing
+    groups = []
+    for ids in sorted(members.values()):
+        ids = sorted(ids, key=lambda k: marks[k].reader)
+        c = np.mean([geo[k][0] for k in ids], axis=0)
+        centre = ((c[0] - volume.origin[0]) / dz, c[1] / dy, c[2] / dx)
+        groups.append(Group(tuple(marks[k] for k in ids), tuple(marks[d] for k in ids for d in copies[k]),
+                            tuple(float(v) for v in centre)))
+    return groups

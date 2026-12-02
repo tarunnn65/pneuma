@@ -286,3 +286,114 @@ def test_masks_lie_only_on_drawn_slices_and_never_on_the_line(scan):
         assert set(np.nonzero(full.any(axis=(1, 2)))[0]) <= drawn
         for r in m.rois:
             assert not full[v.sop_uids.index(r.sop_uid)][r.points[:, 0], r.points[:, 1]].any()
+
+
+# --- Step C3: grouping marks into lesions. Checks agreed before the code: per-scan lesion counts equal
+# TCIA's spreadsheet exactly; our grouping of >= 3 mm outlines equals IDC's "Nodule k" labels, with any
+# difference listed and explained; and properties on hand-built marks.
+
+from pneuma_pipeline.annotations import group_marks  # noqa: E402
+
+# From TCIA's "lidc-idri nodule counts (6-23-2015).xlsx", built by the LIDC team (not by us or pylidc):
+# (lesions with a <3 mm or >=3 mm mark from at least one reader, those with a >=3 mm mark,
+#  those with only <3 mm marks). Non-nodule marks are not counted there.
+TCIA_COUNTS = {
+    "LIDC-IDRI-0001": (4, 1, 3), "LIDC-IDRI-0188": (14, 10, 4), "LIDC-IDRI-0316": (6, 0, 6),
+    "LIDC-IDRI-0485": (7, 5, 2), "LIDC-IDRI-0668": (0, 0, 0), "LIDC-IDRI-0691": (4, 0, 4),
+    "LIDC-IDRI-0724": (12, 4, 8), "LIDC-IDRI-0792": (11, 4, 7), "LIDC-IDRI-0957": (4, 2, 2),
+    "LIDC-IDRI-0996": (3, 2, 1),
+}
+
+
+@pytest.mark.parametrize("scan", SCANS, ids=lambda p: p.name)
+def test_lesion_counts_match_tcia(scan):
+    groups = group_marks(read_lidc_xml(xml_for(scan)), volume(scan))
+    big = sum(any(m.kind == "nodule" for m in g.marks) for g in groups)
+    any_nodule = sum(any(m.kind in ("nodule", "small") for m in g.marks) for g in groups)
+    expected = KNOWN_TCIA_DIFFERENCES.get(scan.name, (TCIA_COUNTS[scan.name], ""))[0]
+    assert (any_nodule, big, any_nodule - big) == expected
+
+
+# Scans where my count differs from TCIA's on purpose. Each needs its reason; any other mismatch fails.
+KNOWN_TCIA_DIFFERENCES = {
+    # One extra lesion with only <3 mm marks (TCIA: 12, 4, 8). Readers 1 and 3 both marked (225, 391) and
+    # (231, 387) on slice 61, about 4 mm apart, so I keep them as two lesions; reader 3 alone marked three
+    # spots about 5 mm apart on slices 66-67, which my one-mark-per-reader rule never merges. TCIA's
+    # grouping method isn't published, but reaching 8 means merging one such pair of marks.
+    "LIDC-IDRI-0724": ((13, 4, 9), "one reader's own marks are never merged"),
+}
+
+
+IDC_DIFFERENCES: dict[str, str] = {}  # scan -> why our grouping of outlines differs from IDC's; empty: none
+
+
+@pytest.mark.parametrize("scan", SCANS, ids=lambda p: p.name)
+def test_outline_grouping_matches_idc(scan):
+    # IDC's SEG labels read "Nodule k - Annotation <reader's label>": k is pylidc's grouping.
+    idc = {}
+    for folder in scan.glob("*/SEG_*"):
+        ds = pydicom.dcmread(next(folder.glob("*.dcm")), stop_before_pixels=True)
+        k, label = ds.SegmentSequence[0].SegmentLabel.split(" - Annotation ", 1)
+        z = {round(float(f.PlanePositionSequence[0].ImagePositionPatient[2]), 1) for f in ds.PerFrameFunctionalGroupsSequence}
+        idc.setdefault(label, []).append((z, k))
+    ours, theirs = {}, {}
+    for n, g in enumerate(group_marks(read_lidc_xml(xml_for(scan)), volume(scan))):
+        for m in (m for m in g.marks + g.duplicates if m.kind == "nodule"):
+            # Labels repeat across readers, so pick IDC's SEG by its slices as well.
+            k = [k for z, k in idc[m.label] if z <= {round(r.z_mm, 1) for r in m.rois}]
+            assert len(k) == 1, f"{m.label}: can't tell which IDC nodule it is ({k})"
+            ours[id(m)], theirs[id(m)] = n, k[0]
+    ids = list(ours)
+    differ = [(a, b) for i, a in enumerate(ids) for b in ids[i + 1:] if (ours[a] == ours[b]) != (theirs[a] == theirs[b])]
+    assert not differ or scan.name in IDC_DIFFERENCES, f"{len(differ)} pairs of outlines grouped differently from IDC"
+
+
+# Hand-built marks on a blank 1 mm grid, so distances can be worked out on paper.
+
+def point(reader: int, row: int, col: int, kind: str = "small") -> Mark:
+    return Mark(reader, f"r{reader}-{row}-{col}", kind, [Roi(0.0, "slice-0", True, np.array([[row, col]]))])
+
+
+def outline(reader: int, row: int, col: int, size: int) -> Mark:
+    return Mark(reader, f"r{reader}-ring-{col}", "nodule", [Roi(0.0, "slice-0", True, ring(row, col, size))])
+
+
+def test_one_readers_two_neighbouring_nodules_stay_apart():
+    # Two 7x7 outlines whose corners are 6 mm apart; each is ~8.5 mm wide, so by distance alone they
+    # are "the same". Both readers outlined both. The one-mark-per-reader rule must keep 2 lesions.
+    marks = [outline(0, 2, 2, 7), outline(0, 2, 8, 7), outline(1, 2, 2, 7), outline(1, 2, 8, 7)]
+    groups = group_marks(marks, blank(30))
+    assert len(groups) == 2
+    assert all({m.reader for m in g.marks} == {0, 1} for g in groups)
+    assert {tuple(m.rois[0].points[0]) for m in groups[0].marks} in ({(2, 2)}, {(2, 8)})  # never one of each
+
+
+def test_a_chain_through_one_reader_does_not_merge():
+    # Reader 0 marks A and C 4 mm apart; reader 1 marks B between them, 2 mm from each.
+    # B can join only one of them, because A and C are the same reader.
+    a, b, c = point(0, 10, 10), point(1, 10, 12), point(0, 10, 14)
+    groups = group_marks([a, b, c], blank())
+    assert sorted(len(g.marks) for g in groups) == [1, 2]
+
+
+def test_a_chain_across_different_readers_merges():
+    # Single linkage, kept on purpose: readers 0-1 and 1-2 are close, 0 and 2 are 4 mm apart, still one lesion.
+    groups = group_marks([point(0, 10, 10), point(1, 10, 12), point(2, 10, 14)], blank())
+    assert len(groups) == 1 and len(groups[0].marks) == 3
+
+
+def test_a_readers_duplicate_is_merged_and_reported():
+    first, copy = point(0, 10, 10, "non_nodule"), point(0, 10, 11, "non_nodule")   # 1 mm apart, same reader
+    other = point(1, 10, 10, "non_nodule")
+    groups = group_marks([first, copy, other], blank())
+    assert len(groups) == 1 and groups[0].duplicates == (copy,)
+    assert {m.reader for m in groups[0].marks} == {0, 1}
+
+
+@pytest.mark.parametrize("scan", SCANS, ids=lambda p: p.name)
+def test_every_mark_is_in_exactly_one_group_and_no_reader_twice(scan):
+    marks = read_lidc_xml(xml_for(scan))
+    groups = group_marks(marks, volume(scan))
+    placed = [id(m) for g in groups for m in g.marks + g.duplicates]
+    assert sorted(placed) == sorted(id(m) for m in marks)
+    assert all(len({m.reader for m in g.marks}) == len(g.marks) for g in groups)
