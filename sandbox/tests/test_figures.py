@@ -56,9 +56,10 @@ MODELS = ["untrained", "bce_dice_sgd", "bce_dice_sgd_fresh"]
 
 @pytest.mark.parametrize("name", MODELS)
 def test_radii_are_ordered_and_inside_the_window(images, name):
-    # Check (c), as revised by Tarun after the first version failed: radii of the gradient
-    # *inside* the conv window (the leak is reported separately). The window is 71 px wide,
-    # so its half-width is about 36 px.
+    # Check (c), revised after the first version failed: the InstanceNorm leak is faint per pixel
+    # but spread over thousands of pixels outside the conv window, so radii of the whole map
+    # landed out in that haze. I measure radii *inside* the window and report the leak separately.
+    # The window is 71 px wide, so its half-width is about 36 px.
     if name != "untrained" and not (RUNS / name / "model.pt").exists():
         pytest.skip("trained model not found")
     model = untrained() if name == "untrained" else load(name, "cpu")
