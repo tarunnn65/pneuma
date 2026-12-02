@@ -25,6 +25,10 @@ class CTVolume:
     spacing: tuple[float, float, float]  # (z, y, x) size of one voxel, in mm
     origin: tuple[float, float, float]   # (z, y, x) position of voxel [0, 0, 0] in patient space, in mm
     series_uid: str                      # the DICOM series this volume came from
+    # SOP instance UID of each slice, in the same (feet-first) order as hu's z axis. Annotations name
+    # their slice by this ID, so looking it up gives the exact slice index without trusting z arithmetic.
+    # Empty for volumes built by hand in tests.
+    sop_uids: tuple[str, ...] = ()
 
 
 def read_slices(folder: Path) -> list[Dataset]:
@@ -122,4 +126,5 @@ def load_ct_series(folder: Path) -> CTVolume:
         spacing=(dz, dy, dx),
         origin=(z0, y0, x0),
         series_uid=str(slices[0].SeriesInstanceUID),
+        sop_uids=tuple(str(s.SOPInstanceUID) for s in slices),
     )

@@ -150,3 +150,139 @@ def test_outlines_agree_with_idc_seg(scan):
         # Labels are only unique within a reader, so the outline must agree with one of the SEGs sharing its label.
         reasons = [disagreement(m, z, frames) for z, frames in segs[m.label]]
         assert None in reasons, f"{m.label}: {reasons}"
+
+
+# --- Step C2: outline masks. Checks agreed before the code: Dice >= 0.99 against IDC's SEG per
+# outline (gap slices reported, not counted); our polygon volume within 0.1% of the SR volume;
+# and properties on hand-built outlines whose answer I can count on paper.
+
+from functools import cache  # noqa: E402
+
+from pneuma_pipeline.annotations import Mark, Roi, outline_mask  # noqa: E402
+from pneuma_pipeline.load import CTVolume, load_ct_series  # noqa: E402
+
+
+@cache
+def volume(scan: Path) -> CTVolume:
+    return load_ct_series(ct_folder(scan))
+
+
+def seg_full(scan: Path, z_seg: list[float], frames: np.ndarray) -> np.ndarray:
+    """A SEG's frames placed into a CT-sized array, matching each frame to its slice by z."""
+    v = volume(scan)
+    z_ct = v.origin[0] + v.spacing[0] * np.arange(v.hu.shape[0])
+    out = np.zeros(v.hu.shape, bool)
+    for z, f in zip(z_seg, frames):
+        out[int(np.argmin(abs(z_ct - z)))] |= f
+    return out
+
+
+@pytest.mark.parametrize("scan", SCANS, ids=lambda p: p.name)
+def test_masks_match_idc_seg(scan):
+    v = volume(scan)
+    segs = seg_masks(scan)
+    for m in (m for m in read_lidc_xml(xml_for(scan)) if m.kind == "nodule"):
+        mask = outline_mask(m, v)
+        ours = mask.full(v.hu.shape)
+        counted = np.ones(v.hu.shape[0], bool)
+        counted[list(mask.gap_slices)] = False   # slices with a break in the traced line: reported, not counted
+        dices = []
+        for z_seg, frames in segs[m.label]:      # labels repeat across readers: take the best-matching SEG
+            theirs = seg_full(scan, z_seg, frames)
+            a, b = ours[counted], theirs[counted]
+            dices.append(2 * (a & b).sum() / max(a.sum() + b.sum(), 1))
+        assert max(dices) >= 0.99, f"{m.label}: Dice {max(dices):.4f} (gap slices {mask.gap_slices})"
+
+
+def sr_volumes(scan: Path) -> dict[str, list[float]]:
+    """pylidc's volume in mm3 from each IDC SR file, by the reader's label."""
+    def find(items, name):
+        for it in items:
+            if "ConceptNameCodeSequence" in it and it.ConceptNameCodeSequence[0].CodeMeaning == name:
+                yield it
+            if "ContentSequence" in it:
+                yield from find(it.ContentSequence, name)
+    out = {}
+    for folder in scan.glob("*/SR_*"):
+        ds = pydicom.dcmread(next(folder.glob("*.dcm")))
+        label = ds.SeriesDescription.split(" - Annotation ", 1)[1].removesuffix(" evaluations")
+        vol = next(find(ds.ContentSequence, "Volume"))
+        out.setdefault(label, []).append(float(vol.MeasuredValueSequence[0].NumericValue))
+    return out
+
+
+def polygon_volume(m: Mark, v: CTVolume) -> float:
+    """Area of the polygon through each outline's edge points (shoelace formula), x pixel size x slice spacing.
+
+    This is how pylidc measured the SR volume (it equals 7869.4 mm3 exactly on 0001 reader 1), so
+    agreeing with it checks our points, pixel spacing and slice spacing against pylidc's own numbers.
+    """
+    dz, dy, dx = v.spacing
+    area = 0.0
+    for r in (r for r in m.rois if r.inclusion):
+        y, x = r.points[:, 0].astype(float), r.points[:, 1].astype(float)
+        area += 0.5 * abs(np.dot(x, np.roll(y, 1)) - np.dot(y, np.roll(x, 1)))
+    return area * dy * dx * dz
+
+
+@pytest.mark.parametrize("scan", SCANS, ids=lambda p: p.name)
+def test_polygon_volume_matches_sr(scan):
+    v = volume(scan)
+    srs = sr_volumes(scan)
+    for m in (m for m in read_lidc_xml(xml_for(scan)) if m.kind == "nodule"):
+        ours = polygon_volume(m, v)
+        errors = [abs(ours - s) / s for s in srs[m.label]]
+        assert min(errors) <= 0.001, f"{m.label}: ours {ours:.1f} mm3 vs SR {srs[m.label]}"
+
+
+# Hand-built outlines on a blank 1-slice "CT", so every expected count can be worked out by hand.
+
+def ring(r0: int, c0: int, size: int) -> np.ndarray:
+    """Edge points of a size x size square, walked round in order, top-left corner at (r0, c0)."""
+    s = size - 1
+    path = [(0, c) for c in range(s)] + [(r, s) for r in range(s)] + [(s, c) for c in range(s, 0, -1)] + [(r, 0) for r in range(s, 0, -1)]
+    return np.array(path) + [r0, c0]
+
+
+def blank(rows: int = 20) -> CTVolume:
+    return CTVolume(np.zeros((1, rows, rows), np.float32), (1.0, 1.0, 1.0), (0.0, 0.0, 0.0), "test", ("slice-0",))
+
+
+def nodule(*rois: tuple[np.ndarray, bool]) -> Mark:
+    return Mark(0, "test", "nodule", [Roi(0.0, "slice-0", inc, pts) for pts, inc in rois])
+
+
+def test_square_outline_keeps_only_the_inside():
+    mask = outline_mask(nodule((ring(2, 3, 5), True)), blank())
+    assert mask.voxels.sum() == 9                      # a 5x5 ring encloses 3x3
+    assert mask.offset == (0, 3, 4) and mask.voxels.shape == (1, 3, 3)
+    assert not mask.full((1, 20, 20))[0][tuple(ring(2, 3, 5).T)].any()   # no edge pixel is in the mask
+    assert mask.gap_slices == ()
+
+
+def test_hole_is_cut_out_with_its_edge():
+    mask = outline_mask(nodule((ring(2, 2, 11), True), (ring(5, 5, 5), False)), blank())
+    assert mask.voxels.sum() == 9 * 9 - 5 * 5          # inside 9x9, minus the whole 5x5 hole including its line
+
+
+def test_a_break_in_the_line_is_reported():
+    broken = np.delete(ring(2, 3, 5), 5, axis=0)       # drop one edge point: the walk now jumps 2 px
+    mask = outline_mask(nodule((broken, True)), blank())
+    assert mask.gap_slices == (0,)
+
+
+def test_points_have_no_area():
+    point = Mark(0, "p", "small", [Roi(0.0, "slice-0", True, np.array([[5, 5]]))])
+    with pytest.raises(ValueError):
+        outline_mask(point, blank())
+
+
+@pytest.mark.parametrize("scan", SCANS, ids=lambda p: p.name)
+def test_masks_lie_only_on_drawn_slices_and_never_on_the_line(scan):
+    v = volume(scan)
+    for m in (m for m in read_lidc_xml(xml_for(scan)) if m.kind == "nodule"):
+        full = outline_mask(m, v).full(v.hu.shape)
+        drawn = {v.sop_uids.index(r.sop_uid) for r in m.rois}
+        assert set(np.nonzero(full.any(axis=(1, 2)))[0]) <= drawn
+        for r in m.rois:
+            assert not full[v.sop_uids.index(r.sop_uid)][r.points[:, 0], r.points[:, 1]].any()

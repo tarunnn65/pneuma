@@ -19,6 +19,9 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 import numpy as np
+from scipy import ndimage
+
+from pneuma_pipeline.load import CTVolume
 
 RATINGS = ("subtlety", "internalStructure", "calcification", "sphericity",
            "margin", "lobulation", "spiculation", "texture")  # the 9th, malignancy, is never read
@@ -106,3 +109,75 @@ def find_ct_xml(series_uid: str, xml_dir: Path) -> Path:
     if len(hits) != 1:
         raise ValueError(f"expected one CT XML for series {series_uid}, found {len(hits)}: {hits}")
     return hits[0]
+
+
+# --- Step C2: one reader's outlines of one nodule -> a voxel mask ---
+
+@dataclass(frozen=True)
+class Mask:
+    """A nodule mask stored as a small box plus where the box sits in the CT, to save memory.
+
+    A full-size mask of one mark on a 411-slice scan would be about 108 MB; the box is a few KB.
+    """
+
+    offset: tuple[int, int, int]   # (z, y, x) voxel of the CT where voxels[0, 0, 0] sits
+    voxels: np.ndarray             # bool, shape (nz, ny, nx); empty (0, 0, 0) if nothing was enclosed
+    gap_slices: tuple[int, ...]    # slice indices where the traced line has a break, so the fill there may be wrong
+
+    def full(self, shape: tuple[int, int, int]) -> np.ndarray:
+        """The mask as a bool array the size of the whole CT."""
+        out = np.zeros(shape, bool)
+        z, y, x = self.offset
+        nz, ny, nx = self.voxels.shape
+        out[z:z + nz, y:y + ny, x:x + nx] = self.voxels
+        return out
+
+
+def outline_mask(mark: Mark, volume: CTVolume) -> Mask:
+    """The voxels inside one reader's outlines of one nodule (step C2).
+
+    The traced edge pixels are *not* part of the nodule: radiologists drew the line around the
+    nodule, and pylidc/IDC treat it the same way, so our masks can be checked against theirs.
+    Hole outlines (inclusion False) are cut out together with their own edge, for the same
+    reason: the line sits outside the nodule tissue, here inside the hole.
+
+    Pseudocode, per slice the reader drew on (found by the slice's SOP UID, not by z arithmetic):
+        edge     = the traced pixels
+        enclosed = fill the edge's holes, minus the edge itself      (scipy's binary_fill_holes)
+        slice    = union of enclosed regions of outlines - union of filled holes
+    then crop the whole stack to its bounding box.
+    """
+    if mark.kind != "nodule":
+        raise ValueError(f"only nodule outlines have an area; {mark.label} is a {mark.kind} mark")
+    index = {uid: k for k, uid in enumerate(volume.sop_uids)}
+    rows, cols = volume.hu.shape[1:]
+    keep: dict[int, np.ndarray] = {}
+    cut: dict[int, np.ndarray] = {}
+    gaps = set()
+    for r in mark.rois:
+        k = index[r.sop_uid]
+        edge = np.zeros((rows, cols), bool)
+        edge[r.points[:, 0], r.points[:, 1]] = True
+        filled = ndimage.binary_fill_holes(edge)
+        if r.inclusion:
+            keep[k] = keep.get(k, np.zeros_like(edge)) | (filled & ~edge)
+        else:
+            cut[k] = cut.get(k, np.zeros_like(edge)) | filled
+        # Consecutive points (and last back to first) should be neighbours. A bigger step is a break
+        # in the line, which can make the fill leak away and enclose nothing. Report it, don't patch it.
+        steps = np.abs(np.diff(np.vstack([r.points, r.points[:1]]), axis=0)).max(axis=1)
+        if (steps > 1).any():
+            gaps.add(k)
+
+    stack = {k: keep[k] & ~cut[k] if k in cut else keep[k] for k in keep}
+    filled_slices = [k for k, s in stack.items() if s.any()]
+    if not filled_slices:
+        return Mask((min(keep, default=0), 0, 0), np.zeros((0, 0, 0), bool), tuple(sorted(gaps)))
+    z0, z1 = min(filled_slices), max(filled_slices)
+    union = np.any([stack[k] for k in filled_slices], axis=0)
+    ys, xs = np.nonzero(union)
+    y0, y1, x0, x1 = ys.min(), ys.max(), xs.min(), xs.max()
+    voxels = np.zeros((z1 - z0 + 1, y1 - y0 + 1, x1 - x0 + 1), bool)
+    for k in filled_slices:
+        voxels[k - z0] = stack[k][y0:y1 + 1, x0:x1 + 1]
+    return Mask((z0, int(y0), int(x0)), voxels, tuple(sorted(gaps)))
