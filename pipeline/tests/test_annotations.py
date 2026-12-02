@@ -397,3 +397,88 @@ def test_every_mark_is_in_exactly_one_group_and_no_reader_twice(scan):
     placed = [id(m) for g in groups for m in g.marks + g.duplicates]
     assert sorted(placed) == sorted(id(m) for m in marks)
     assert all(len({m.reader for m in g.marks}) == len(g.marks) for g in groups)
+
+
+# --- Step C4: consensus labels. Checks agreed before the code: LUNA16's annotations.csv (counts and
+# centres, on the scans LUNA16 keeps); hand-built votes whose answers I worked out on paper; properties.
+
+from pneuma_pipeline.annotations import Group, consensus_labels  # noqa: E402
+
+
+def lesion(centre_col: float, *rings: tuple[int, int, int, int]) -> Group:
+    """A hand-built C3 lesion: one outline per (reader, row, col, size) ring."""
+    return Group(tuple(outline(r, row, col, size) for r, row, col, size in rings), (), (0.0, 4.0, centre_col))
+
+
+def test_majority_of_three_outlines():
+    # Interiors: reader 0 rows 3-7 x cols 3-7; reader 1 rows 3-7 x cols 4-8; reader 2 rows 4-6 x cols 4-6.
+    # Voxels inside at least 2 of 3: rows 3-7 x cols 4-7 = 20. Reader 2's 3x3 lies inside that already.
+    labels = consensus_labels([lesion(5, (0, 2, 2, 7), (1, 2, 3, 7), (2, 3, 3, 5))], blank())
+    assert [m.voxels.sum() for m in labels.instances] == [20]
+    assert labels.lesions[0].id == 1 and labels.lesions[0].readers == 3 and not labels.lesions[0].union_fallback
+
+
+def test_two_readers_are_background():
+    labels = consensus_labels([lesion(5, (0, 2, 2, 7), (1, 2, 3, 7))], blank())
+    assert labels.instances == () and len(labels.background) == 1
+
+
+def test_no_majority_falls_back_to_the_union():
+    # Three 5x5 rings far apart: no voxel has 2 votes, so the label is all three 3x3 interiors = 27.
+    labels = consensus_labels([lesion(9, (0, 2, 2, 5), (1, 2, 8, 5), (2, 2, 14, 5))], blank())
+    assert labels.instances[0].voxels.sum() == 27 and labels.lesions[0].union_fallback
+
+
+def test_a_shared_voxel_goes_to_the_nodule_with_more_votes():
+    # Lesion A: three identical 5x5 rings, interior rows 3-5 x cols 3-5, 3 votes everywhere.
+    # Lesion B: readers 0 and 1 cover cols 5-7, reader 2 cols 7-9, so B's majority is cols 5-7 (9 voxels).
+    # Column 5 (3 voxels) is in both: A has 3 votes there, B has 2, so A keeps it. A = 9, B = 6.
+    a = lesion(4, (0, 2, 2, 5), (1, 2, 2, 5), (2, 2, 2, 5))
+    b = lesion(6, (0, 2, 4, 5), (1, 2, 4, 5), (2, 2, 6, 5))
+    labels = consensus_labels([b, a], blank())               # passed out of order on purpose
+    assert [lz.group for lz in labels.lesions] == [a, b]      # numbered by centre, not input order
+    assert [m.voxels.sum() for m in labels.instances] == [9, 6] and labels.shared_voxels == 3
+    full = labels.instance_map((1, 20, 20))
+    assert (full == 1).sum() == 9 and (full == 2).sum() == 6
+
+
+@pytest.mark.parametrize("scan", SCANS, ids=lambda p: p.name)
+def test_labels_are_consecutive_nonempty_disjoint_and_inside_their_outlines(scan):
+    v = volume(scan)
+    groups = group_marks(read_lidc_xml(xml_for(scan)), v)
+    labels = consensus_labels(groups, v)
+    full = labels.instance_map(v.hu.shape)
+    assert [lz.id for lz in labels.lesions] == list(range(1, len(labels.lesions) + 1))
+    assert len(labels.lesions) + len(labels.background) == len(groups)
+    for lz, mask in zip(labels.lesions, labels.instances):
+        own = mask.full(v.hu.shape)
+        assert own.any()
+        assert ((full == lz.id) == own).all()                  # no other instance took or overwrote a voxel
+        outlined = np.any([outline_mask(m, v).full(v.hu.shape) for m in lz.group.marks if m.kind == "nodule"], axis=0)
+        assert not (own & ~outlined).any()                     # never outside its own readers' outlines
+
+
+# LUNA16's answer key (annotations.csv from the challenge's Zenodo record 3723295, md5 f4404df4...):
+# one row per nodule that at least 3 of 4 readers marked >= 3 mm, with its centre in world mm, in
+# (x, y, z) order, and its diameter. LUNA16 drops scans with slices thicker than 2.5 mm.
+LUNA = ROOT / "luna16" / "annotations.csv"
+
+
+@pytest.mark.skipif(not LUNA.exists(), reason="LUNA16 annotations.csv not found")
+@pytest.mark.parametrize("scan", SCANS, ids=lambda p: p.name)
+def test_training_nodules_match_luna16(scan):
+    import csv
+    v = volume(scan)
+    if v.spacing[0] > 2.5 + 1e-3:
+        pytest.skip("LUNA16 drops scans with slices thicker than 2.5 mm")
+    series = ct_folder(scan).name.removeprefix("CT_")
+    rows = [r for r in csv.DictReader(LUNA.open()) if r["seriesuid"] == series]
+    # The one place LUNA16's (x, y, z) becomes our (z, y, x).
+    theirs = [(np.array([float(r["coordZ"]), float(r["coordY"]), float(r["coordX"])]), float(r["diameter_mm"]) / 2) for r in rows]
+    labels = consensus_labels(group_marks(read_lidc_xml(xml_for(scan)), v), v)
+    assert len(labels.instances) == len(theirs)
+    for mask in labels.instances:
+        # Our label's centre in world mm. Standard axial slices: x grows with column, y with row.
+        centre_vox = np.argwhere(mask.voxels).mean(axis=0) + mask.offset
+        ours = np.array(v.origin) + centre_vox * np.array(v.spacing)
+        assert any(np.linalg.norm(ours - c) <= r for c, r in theirs), f"no LUNA16 nodule within reach of {ours.round(1)}"

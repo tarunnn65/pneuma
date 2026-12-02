@@ -274,3 +274,95 @@ def group_marks(marks: list[Mark], volume: CTVolume) -> list[Group]:
         groups.append(Group(tuple(marks[k] for k in ids), tuple(marks[d] for k in ids for d in copies[k]),
                             tuple(float(v) for v in centre)))
     return groups
+
+
+# --- Step C4: the consensus rule -> training labels ---
+
+MIN_READERS = 3  # outlined (>= 3 mm) by at least 3 of 4 readers: the same vote as LUNA16's answer key
+
+
+@dataclass(frozen=True)
+class Lesion:
+    id: int                 # instance ID in the label map: 1, 2, 3... feet to head
+    readers: int            # how many readers outlined it
+    group: Group            # the C3 lesion it came from
+    union_fallback: bool    # True if no voxel reached the majority, so the union of outlines was used
+
+
+@dataclass(frozen=True)
+class Labels:
+    instances: tuple[Mask, ...]       # instances[i] is the label of lesions[i] (ID i + 1)
+    lesions: tuple[Lesion, ...]
+    background: tuple[Group, ...]     # lesions that failed the vote: not in the labels, kept for reporting
+    shared_voxels: int                # voxels two training nodules both claimed, given to the one with more votes
+
+    def instance_map(self, shape: tuple[int, int, int]) -> np.ndarray:
+        """The full (z, y, x) label array nnDetection reads: 0 = background, k = instance k."""
+        out = np.zeros(shape, np.uint16)
+        for lesion, mask in zip(self.lesions, self.instances):
+            out[mask.full(shape)] = lesion.id
+        return out
+
+
+def _box(masks: list[Mask]) -> tuple[np.ndarray, np.ndarray]:
+    lo = np.min([m.offset for m in masks], axis=0)
+    hi = np.max([np.add(m.offset, m.voxels.shape) for m in masks], axis=0)
+    return lo, hi
+
+
+def _paste(mask: Mask, lo: np.ndarray, shape) -> np.ndarray:
+    out = np.zeros(shape, bool)
+    z, y, x = np.subtract(mask.offset, lo)
+    nz, ny, nx = mask.voxels.shape
+    out[z:z + nz, y:y + ny, x:x + nx] = mask.voxels
+    return out
+
+
+def consensus_labels(groups: list[Group], volume: CTVolume) -> Labels:
+    """Training labels from the C3 lesions (step C4).
+
+    Pseudocode:
+        positives = lesions outlined by at least 3 readers; every other lesion is background
+        for each positive: votes = how many of its outlines contain each voxel
+                           label  = voxels with votes >= half the outlines (2 of 3, 2 of 4)
+                                    or, if that is empty, every outlined voxel (reported)
+        number the positives 1, 2, 3... by their centre, feet to head (IDs must be consecutive for nnDetection)
+        if two labels claim a voxel, the one with more votes there keeps it; a tie goes to the lower ID
+    """
+    positives, background = [], []
+    for g in groups:
+        outlines = [m for m in g.marks if m.kind == "nodule"]
+        (positives if len(outlines) >= MIN_READERS else background).append((g, outlines))
+    positives.sort(key=lambda p: p[0].centre)
+
+    labels, votes_of, lesions = [], [], []
+    for n, (g, outlines) in enumerate(positives, start=1):
+        masks = [m for m in (outline_mask(o, volume) for o in outlines) if m.voxels.size]
+        lo, hi = _box(masks)
+        votes = sum(_paste(m, lo, hi - lo).astype(np.uint8) for m in masks)
+        label = votes * 2 >= len(outlines)  # at least half; computed in integers so 1.5 can't round wrongly
+        fallback = not label.any()
+        if fallback:
+            label = votes > 0
+        labels.append([lo, label])
+        votes_of.append(votes)
+        lesions.append(Lesion(n, len(outlines), g, fallback))
+
+    shared = 0
+    for i in range(len(labels)):
+        for j in range(i + 1, len(labels)):
+            (lo_i, a), (lo_j, b) = labels[i], labels[j]
+            lo, hi = np.maximum(lo_i, lo_j), np.minimum(lo_i + a.shape, lo_j + b.shape)
+            if (hi <= lo).any():
+                continue  # boxes don't meet
+            si = tuple(slice(s, e) for s, e in zip(lo - lo_i, hi - lo_i))
+            sj = tuple(slice(s, e) for s, e in zip(lo - lo_j, hi - lo_j))
+            both = a[si] & b[sj]
+            if both.any():
+                shared += int(both.sum())
+                j_wins = both & (votes_of[j][sj] > votes_of[i][si])
+                a[si] &= ~j_wins
+                b[sj] &= ~(both & ~j_wins)
+
+    instances = tuple(Mask(tuple(int(v) for v in lo), label, ()) for lo, label in labels)
+    return Labels(instances, tuple(lesions), tuple(g for g, _ in background), shared)
