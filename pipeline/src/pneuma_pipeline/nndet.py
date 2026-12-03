@@ -14,9 +14,11 @@ are needed. Its arrays are (z, y, x) like ours, but its spacing and origin are (
 happens in `_image`, and nowhere else.
 
 Run from the repo root:
-    uv run python -m pneuma_pipeline.nndet
+    uv run python -m pneuma_pipeline.nndet                               # writes data/nndet/Task100_Pneuma
+    uv run python -m pneuma_pipeline.nndet --out /workspace/nndet/data   # on the pod: straight into $det_data
 """
 
+import argparse
 import json
 from pathlib import Path
 
@@ -97,9 +99,13 @@ def export(scans_dir: Path, xml_dir: Path, task_dir: Path) -> list[str]:
 
 
 def main() -> None:
-    data = Path("data")
-    cases = export(data / "lidc_idri", data / "lidc_xml", data / "nndet" / TASK)
-    print(f"wrote {len(cases)} cases to {data / 'nndet' / TASK}")
+    # --out lets the Runpod pod write straight into nnDetection's own data folder ($det_data)
+    parser = argparse.ArgumentParser(description="Write the LUNA16-eligible scans as an nnDetection task.")
+    parser.add_argument("--data", type=Path, default=Path("data"), help="folder with lidc_idri/ and lidc_xml/")
+    parser.add_argument("--out", type=Path, default=Path("data/nndet"), help=f"folder to write {TASK}/ into")
+    args = parser.parse_args()
+    cases = export(args.data / "lidc_idri", args.data / "lidc_xml", args.out / TASK)
+    print(f"wrote {len(cases)} cases to {args.out / TASK}")
 
 
 if __name__ == "__main__":
