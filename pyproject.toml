@@ -4,4 +4,7 @@
 members = ["pipeline", "sandbox"]
 
 [dependency-groups]
-dev = ["pytest"]
+dev = [
+    "nibabel>=5.5.0",
+    "pytest",
+]
