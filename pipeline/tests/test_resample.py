@@ -3,7 +3,8 @@
 Acceptance checks, agreed before the code, at 1 mm cubes (the likely viewer grid) and at nnDetection's
 predicted target, on the 7 LUNA16-eligible scans:
   1. matches SciPy: map_coordinates, a separate library, evaluated at the same mm positions gives the same
-     CT (linear) and labels (nearest: at least 99.9% of label voxels agree, since ties may break differently);
+     CT (linear) and labels (nearest: identical except voxels exactly on a tie, which may break either way;
+     first agreed as 99.9% agreement, which failed on 0033's 454-voxel nodule with 2 tie voxels);
   2. nodule centres stay put: within half the original voxel size on each axis, in mm;
   3. nodule volumes kept: first agreed as within 10%, but ~5 mm nodules are mostly boundary voxels and changed
      by up to 17% whichever label method is used. So each nodule gets a worst-case half-voxel shell bound
@@ -21,7 +22,7 @@ import numpy as np
 import pytest
 from scipy import ndimage
 
-from pneuma_pipeline.annotations import consensus_labels, find_ct_xml, group_marks, read_lidc_xml
+from pneuma_pipeline.annotations import consensus_labels, find_ct_xml, group_marks, read_lidc_xml, to_volume
 from pneuma_pipeline.load import CTVolume, load_ct_series
 from pneuma_pipeline.nndet import case_ids
 from pneuma_pipeline.resample import resample, resample_labels
@@ -46,7 +47,7 @@ CASES = eligible_cts()
 @cache
 def scan(case: str) -> tuple[CTVolume, np.ndarray]:
     volume = load_ct_series(CASES[case])
-    marks = read_lidc_xml(find_ct_xml(volume.series_uid, DATA / "lidc_xml"))
+    marks = to_volume(read_lidc_xml(find_ct_xml(volume.series_uid, DATA / "lidc_xml")), volume)
     return volume, consensus_labels(group_marks(marks, volume), volume).instance_map(volume.hu.shape)
 
 
@@ -82,9 +83,13 @@ def test_matches_scipy(case, target):
     (volume, labels), (new, new_labels) = scan(case), resampled(case, target)
     assert np.allclose(new.hu, scipy_resample(volume.hu.astype(np.float64), volume, new, order=1), atol=0.01)
     theirs = scipy_resample(labels.astype(np.float64), volume, new, order=0).astype(np.uint16)
-    labelled = (new_labels > 0) | (theirs > 0)
-    agree = (new_labels == theirs)[labelled].mean() if labelled.any() else 1.0   # 0316 has no training nodules
-    assert agree >= 0.999, f"{agree:.4%} of {labelled.sum()} label voxels agree"
+    # A new voxel exactly halfway between two old ones (old index x.5 on some axis) is a tie, and the libraries
+    # may break it differently. Everywhere else the two must agree exactly.
+    halfway = [np.abs(np.arange(n) * t / s % 1 - 0.5) < 1e-6 for n, t, s in zip(new.hu.shape, new.spacing, volume.spacing)]
+    tie = halfway[0][:, None, None] | halfway[1][None, :, None] | halfway[2][None, None, :]
+    differ = new_labels != theirs
+    assert not (differ & ~tie).any(), f"{(differ & ~tie).sum()} label voxels differ off a tie"
+    print(f"{case} {target}: {differ.sum()} label voxels differ, all on ties")
 
 
 @pytest.mark.parametrize("target", TARGETS)

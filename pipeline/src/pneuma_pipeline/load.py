@@ -4,6 +4,8 @@ Conventions used throughout Pneuma's pipeline:
 - Axis order is (z, y, x): slice, row, column.
 - z runs from the patient's feet (index 0) towards the head.
 - Distances and positions are in millimetres.
+- Every volume is standard axial: voxel (k, j, i) sits at origin + (k*dz, j*dy, i*dx) in DICOM patient
+  space. Scans stored rotated 180 degrees in-plane are flipped into that layout when they're loaded.
 """
 
 from dataclasses import dataclass
@@ -14,6 +16,8 @@ import pydicom
 from pydicom.dataset import Dataset
 
 AXIAL = [1, 0, 0, 0, 1, 0]   # ImageOrientationPatient of a standard axial slice: rows along +x, columns along +y
+# The same slice stored rotated 180 degrees in-plane (rows along -x, columns along -y): 14 of LUNA16's 888 scans
+ROTATED = [-1, 0, 0, 0, -1, 0]
 GAP_TOLERANCE_MM = 0.01      # how far slice gaps may differ before we call the series irregular
 
 
@@ -29,6 +33,9 @@ class CTVolume:
     # their slice by this ID, so looking it up gives the exact slice index without trusting z arithmetic.
     # Empty for volumes built by hand in tests.
     sop_uids: tuple[str, ...] = ()
+    # True when the scan was stored rotated 180 degrees in-plane and the loader reversed its rows and columns.
+    # Annotations give pixel positions in the stored image, so they need the same flip (annotations.to_volume).
+    flipped: bool = False
 
 
 def read_slices(folder: Path) -> list[Dataset]:
@@ -54,15 +61,25 @@ def read_slices(folder: Path) -> list[Dataset]:
     return slices
 
 
+def orientation(s: Dataset) -> str:
+    """'axial' or 'rotated' (180 degrees in-plane); anything else is refused, since nothing downstream handles it."""
+    cosines = [float(v) for v in s.ImageOrientationPatient]
+    for name, expected in (("axial", AXIAL), ("rotated", ROTATED)):
+        if np.allclose(cosines, expected, atol=1e-3):
+            return name
+    raise ValueError(f"slice {s.SOPInstanceUID} is not an axial slice (orientation {cosines})")
+
+
 def sort_slices(slices: list[Dataset]) -> list[Dataset]:
     """Return the slices ordered along the body axis, feet first.
 
     Each slice's header records where the slice sits in space, in mm. Sort by the
     coordinate that runs along the body. File names carry no order information.
     """
+    first = orientation(slices[0])
     for s in slices:
-        if not np.allclose([float(v) for v in s.ImageOrientationPatient], AXIAL, atol=1e-3):
-            raise ValueError(f"slice {s.SOPInstanceUID} is not a standard axial slice")
+        if orientation(s) != first:
+            raise ValueError(f"slice {s.SOPInstanceUID} is oriented differently from the rest of the series")
 
     # ImagePositionPatient is (x, y, z) of the slice's first pixel. In DICOM patient
     # coordinates +z points towards the head, so ascending z means feet first.
@@ -121,10 +138,19 @@ def load_ct_series(folder: Path) -> CTVolume:
 
     x0, y0, z0 = (float(v) for v in slices[0].ImagePositionPatient)
 
+    flipped = orientation(slices[0]) == "rotated"
+    if flipped:
+        # Stored pixel (row r, col c) sits at x = x0 - c*dx, y = y0 - r*dy. Reversing rows and columns puts the
+        # pixel that was at (rows-1, cols-1) first, so the new voxel [0, 0] sits at the old far corner.
+        rows, cols = hu.shape[1:]
+        hu = np.ascontiguousarray(hu[:, ::-1, ::-1])
+        y0, x0 = y0 - (rows - 1) * dy, x0 - (cols - 1) * dx
+
     return CTVolume(
         hu=hu,
         spacing=(dz, dy, dx),
         origin=(z0, y0, x0),
         series_uid=str(slices[0].SeriesInstanceUID),
         sop_uids=tuple(str(s.SOPInstanceUID) for s in slices),
+        flipped=flipped,
     )

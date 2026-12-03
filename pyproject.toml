@@ -6,5 +6,6 @@ members = ["pipeline", "sandbox"]
 [dependency-groups]
 dev = [
     "nibabel>=5.5.0",
+    "openpyxl>=3.1.5",
     "pytest",
 ]

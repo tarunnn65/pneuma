@@ -16,7 +16,7 @@ import nibabel as nib
 import numpy as np
 import pytest
 
-from pneuma_pipeline.annotations import consensus_labels, find_ct_xml, group_marks, read_lidc_xml
+from pneuma_pipeline.annotations import consensus_labels, find_ct_xml, group_marks, read_lidc_xml, to_volume
 from pneuma_pipeline.load import load_ct_series
 from pneuma_pipeline.nndet import TASK, case_ids, export
 
@@ -24,8 +24,8 @@ DATA = Path(__file__).parents[2] / "data"
 LUNA = DATA / "luna16" / "annotations.csv"
 pytestmark = pytest.mark.skipif(not (DATA / "lidc_idri").exists() or not LUNA.exists(), reason="local data not found")
 
-CASES = ["LIDC-IDRI-0001_s0", "LIDC-IDRI-0188_s0", "LIDC-IDRI-0316_s0", "LIDC-IDRI-0485_s0",
-         "LIDC-IDRI-0668_s0", "LIDC-IDRI-0792_s0", "LIDC-IDRI-0996_s0"]  # the 7 LUNA16-eligible ones
+CASES = [f"LIDC-IDRI-{n:04d}_s0" for n in (1, 33, 69, 142, 188, 195, 199, 316, 352, 403, 415, 485, 503,
+                                            668, 781, 782, 792, 906, 978, 996)]  # the 20 LUNA16-eligible ones
 
 
 @pytest.fixture(scope="module")
@@ -51,7 +51,7 @@ def test_round_trip(task, case):
     volume = load_ct_series(ct_of(case))
     ct = as_zyx(raw / "imagesTr" / f"{case}_0000.nii.gz")
     assert ct.dtype == np.float32 and np.array_equal(ct, volume.hu)
-    marks = read_lidc_xml(find_ct_xml(ct_of(case).name.removeprefix("CT_"), DATA / "lidc_xml"))
+    marks = to_volume(read_lidc_xml(find_ct_xml(ct_of(case).name.removeprefix("CT_"), DATA / "lidc_xml")), volume)
     expected = consensus_labels(group_marks(marks, volume), volume).instance_map(volume.hu.shape)
     labels = as_zyx(raw / "labelsTr" / f"{case}.nii.gz")
     assert np.array_equal(labels, expected)

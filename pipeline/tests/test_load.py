@@ -61,3 +61,32 @@ def test_hu_values_look_like_a_chest(vol):
     assert hu.min() >= -3100 and hu.max() <= 4000      # nothing outside what CT can store
     assert (hu < -900).mean() > 0.3                    # lots of air: lungs plus outside the body
     assert (hu > 200).mean() > 0.01                    # some bone: spine and ribs
+
+
+# --- Scans stored rotated 180 degrees in-plane. Check agreed before the code: SimpleITK's own DICOM reader,
+# which keeps the stored orientation, gives the same HU at the same mm position as our (flipped) volume.
+
+import SimpleITK as sitk  # noqa: E402
+
+from pneuma_pipeline.nndet import case_ids  # noqa: E402
+
+ALL_CTS = [ct for p in sorted(REPO.glob("data/lidc_idri/LIDC-IDRI-*")) for _, ct in case_ids(p)]
+
+
+@pytest.mark.parametrize("ct", ALL_CTS, ids=lambda p: p.parents[1].name)
+def test_matches_simpleitk_reader(ct):
+    ours = load_ct_series(ct)
+    image = sitk.ReadImage(sitk.ImageSeriesReader.GetGDCMSeriesFileNames(str(ct), ours.series_uid))
+    direction = np.array(image.GetDirection()).reshape(3, 3)          # column a: where index axis a points (x, y, z)
+    assert np.allclose(np.abs(direction), np.eye(3), atol=1e-6), "not an axis-aligned scan"
+    theirs = sitk.GetArrayFromImage(image).astype(np.float32)        # (z, y, x) in SimpleITK's index order
+    # Reverse every array axis whose index axis points the negative way, so both arrays run +z, +y, +x.
+    reverse = [a for a in range(3) if direction[2 - a, 2 - a] < 0]   # array axis a is index axis 2 - a
+    theirs = np.flip(theirs, axis=reverse) if reverse else theirs
+    assert np.array_equal(theirs, ours.hu)
+    # The voxel that ended up first is at SimpleITK's index n-1 on each reversed axis, 0 on the others.
+    size = image.GetSize()                                            # (x, y, z)
+    first = [size[a] - 1 if direction[a, a] < 0 else 0 for a in range(3)]
+    x, y, z = image.TransformIndexToPhysicalPoint(first)
+    assert np.allclose((z, y, x), ours.origin, atol=1e-3), f"SimpleITK puts it at {(z, y, x)}, we say {ours.origin}"
+    assert ours.flipped == bool(reverse)

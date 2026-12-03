@@ -15,7 +15,7 @@ Malignancy ratings are deliberately dropped: Pneuma never estimates or shows can
 """
 
 import xml.etree.ElementTree as ET
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 import numpy as np
@@ -94,6 +94,19 @@ def read_lidc_xml(path: Path) -> list[Mark]:
         for n in _children(session, "nonNodule"):
             marks.append(Mark(reader, _text(n, "nonNoduleID"), "non_nodule", [_roi(n, "locus")]))
     return marks
+
+
+def to_volume(marks: list[Mark], volume: CTVolume) -> list[Mark]:
+    """The marks with their pixel positions on the volume's grid. Call it wherever marks meet a volume.
+
+    The XML gives pixels in the image as stored. For a scan stored rotated 180 degrees, the loader reversed
+    rows and columns (volume.flipped), so every point moves the same way: (row, col) -> (rows-1-row, cols-1-col).
+    read_lidc_xml stays raw, because IDC's SEG files are in the stored orientation too.
+    """
+    if not volume.flipped:
+        return marks
+    far = np.array(volume.hu.shape[1:]) - 1
+    return [replace(m, rois=[replace(r, points=far - r.points) for r in m.rois]) for m in marks]
 
 
 def find_ct_xml(series_uid: str, xml_dir: Path) -> Path:

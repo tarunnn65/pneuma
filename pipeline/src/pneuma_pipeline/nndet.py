@@ -23,7 +23,7 @@ from pathlib import Path
 import numpy as np
 import SimpleITK as sitk
 
-from pneuma_pipeline.annotations import consensus_labels, find_ct_xml, group_marks, read_lidc_xml
+from pneuma_pipeline.annotations import consensus_labels, find_ct_xml, group_marks, read_lidc_xml, to_volume
 from pneuma_pipeline.load import CTVolume, load_ct_series
 from pneuma_pipeline.spacing import eligible, read_spacing
 
@@ -88,7 +88,7 @@ def export(scans_dir: Path, xml_dir: Path, task_dir: Path) -> list[str]:
                 print(f"{case_id}: skipped, {why}")
                 continue
             volume = load_ct_series(ct)
-            marks = read_lidc_xml(find_ct_xml(uid, xml_dir))
+            marks = to_volume(read_lidc_xml(find_ct_xml(uid, xml_dir)), volume)
             labels = consensus_labels(group_marks(marks, volume), volume)
             write_case(volume, labels.instance_map(volume.hu.shape), len(labels.instances), case_id, task_dir)
             written.append(case_id)
