@@ -25,7 +25,7 @@ LUNA = DATA / "luna16" / "annotations.csv"
 pytestmark = pytest.mark.skipif(not (DATA / "lidc_idri").exists() or not LUNA.exists(), reason="local data not found")
 
 CASES = ["LIDC-IDRI-0001_s0", "LIDC-IDRI-0188_s0", "LIDC-IDRI-0316_s0", "LIDC-IDRI-0485_s0",
-         "LIDC-IDRI-0668_s0", "LIDC-IDRI-0792_s0", "LIDC-IDRI-0996_s0"]  # the 7 with slices <= 2.5 mm
+         "LIDC-IDRI-0668_s0", "LIDC-IDRI-0792_s0", "LIDC-IDRI-0996_s0"]  # the 7 LUNA16-eligible ones
 
 
 @pytest.fixture(scope="module")

@@ -25,9 +25,9 @@ import SimpleITK as sitk
 
 from pneuma_pipeline.annotations import consensus_labels, find_ct_xml, group_marks, read_lidc_xml
 from pneuma_pipeline.load import CTVolume, load_ct_series
+from pneuma_pipeline.spacing import eligible, read_spacing
 
 TASK = "Task100_Pneuma"     # 100 keeps clear of nnDetection's own task numbers (its LUNA16 task is 016)
-MAX_SLICE_MM = 2.5          # LUNA16 drops scans with thicker slices, so training never sees them
 AXIAL = (1, 0, 0, 0, 1, 0, 0, 0, 1)  # direction cosines of a standard axial scan: array axes = patient axes
 
 
@@ -71,16 +71,24 @@ def case_ids(patient_dir: Path) -> list[tuple[str, Path]]:
 
 
 def export(scans_dir: Path, xml_dir: Path, task_dir: Path) -> list[str]:
-    """Run steps C1-C4 on every LUNA16-eligible scan and write the nnDetection task. Returns the cases written."""
+    """Run steps C1-C4 on every LUNA16-eligible scan and write the nnDetection task. Returns the cases written.
+
+    Eligibility comes from the spacing table, so there's one rule in one place: it judges slice thickness,
+    which is the rule that reproduces LUNA16's 888 scans (slice spacing would let 3 overlapping scans in).
+    """
+    table = {s.uid: s for s in read_spacing()}
+    luna16 = {s.uid for s in eligible(list(table.values()))}
     write_dataset_json(task_dir)
     written = []
     for patient in sorted(p for p in Path(scans_dir).iterdir() if p.is_dir()):
         for case_id, ct in case_ids(patient):
-            volume = load_ct_series(ct)
-            if volume.spacing[0] > MAX_SLICE_MM + 1e-3:   # 2.5 mm scans read as 2.5000001
-                print(f"{case_id}: skipped, {volume.spacing[0]:.2f} mm slices")
+            uid = ct.name.removeprefix("CT_")
+            if uid not in luna16:   # checked before loading, so skipped scans cost nothing
+                why = f"{table[uid].thickness:g} mm slices" if uid in table else "not in the spacing table"
+                print(f"{case_id}: skipped, {why}")
                 continue
-            marks = read_lidc_xml(find_ct_xml(ct.name.removeprefix("CT_"), xml_dir))
+            volume = load_ct_series(ct)
+            marks = read_lidc_xml(find_ct_xml(uid, xml_dir))
             labels = consensus_labels(group_marks(marks, volume), volume)
             write_case(volume, labels.instance_map(volume.hu.shape), len(labels.instances), case_id, task_dir)
             written.append(case_id)
