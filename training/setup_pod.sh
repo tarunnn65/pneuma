@@ -13,8 +13,9 @@ set -euo pipefail
 # CUDA_HOME and the pod's own variables are only given to the container's main process. So take them from it.
 while IFS= read -r -d '' var; do export "$var"; done < /proc/1/environ
 # The image's pip.conf also lists NVIDIA's old package mirror, pypi.ngc.nvidia.com, which no longer resolves:
-# pip retried it 5 times for every package before using PyPI. Everything comes from PyPI anyway, so drop it.
-export PIP_EXTRA_INDEX_URL=""
+# pip retried it 5 times for every package before using PyPI. Everything comes from PyPI anyway, so pip skips
+# its config files entirely (an empty PIP_EXTRA_INDEX_URL doesn't work: pip falls back to the file's value).
+export PIP_CONFIG_FILE=/dev/null
 
 NNDET_COMMIT=97a58f3110b71caf1b4bcc1851e67cf11e987fc5   # main, Oct 2025; pinned so every pod builds the same code
 SRC=/workspace/src/nnDetection
