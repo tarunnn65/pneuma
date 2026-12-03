@@ -43,7 +43,10 @@ git -C "$SRC" checkout -q "$NNDET_COMMIT"
 echo "== 3. Python packages (same pip steps as the Dockerfile)"
 pip install -q numpy
 pip install -q --upgrade requests urllib3
-pip install -q -r "$SRC/requirements.txt"
+# requirements.txt leaves mlflow unpinned, so today's pip picks mlflow 2.x, whose databricks-sdk needs
+# protobuf >= 4.25; the image's TensorBoard 2.7 (2021) only works with protobuf <= 3.20, and nndet_train
+# then crashes on import. Pinning both to nnDetection's own era, in the same resolve, keeps them consistent.
+pip install -q -r "$SRC/requirements.txt" "mlflow<2" "protobuf<3.21"
 pip install -q hydra-core --upgrade --pre
 pip install -q git+https://github.com/mibaumgartner/pytorch_model_summary.git
 
