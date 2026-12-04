@@ -71,6 +71,16 @@ def test_every_mark_sits_on_a_real_slice(scan):
             assert ((r.points >= 0) & (r.points < [rows, cols])).all()
 
 
+# Scans whose IDC SEG files I don't trust, with the reason; the IDC-SEG checks skip them, and
+# test_seg_shift_is_exactly_two_slices pins down exactly what's wrong so the skip can't hide anything else.
+SEG_SHIFTED = {
+    # The scan's slices have a seam at the feet end (two odd slices; see load.seam_grid). Both outlines'
+    # SEGs sit two slices (2.5 mm) higher than the radiologists' own XML z and slice IDs, with per-slice pixel
+    # counts identical to our masks, as if the tool that made them dropped the two seam slices.
+    "LIDC-IDRI-0123": "IDC's SEGs are shifted two slices up by the scan's seam",
+}
+
+
 def seg_masks(scan: Path) -> dict[str, list]:
     """IDC's SEG files by the reader's label: label -> list of (z_mm per frame, frames as bool array)."""
     out = {}
@@ -149,6 +159,8 @@ def disagreement(m, z_seg: list[float], frames: np.ndarray) -> str | None:
 
 @pytest.mark.parametrize("scan", SCANS, ids=lambda p: p.name)
 def test_outlines_agree_with_idc_seg(scan):
+    if scan.name in SEG_SHIFTED:
+        pytest.skip(SEG_SHIFTED[scan.name])
     nodules = [m for m in read_lidc_xml(xml_for(scan)) if m.kind == "nodule"]
     segs = seg_masks(scan)
     assert len(nodules) == sum(len(v) for v in segs.values()), "one SEG per reader per nodule"
@@ -191,6 +203,8 @@ def seg_full(scan: Path, z_seg: list[float], frames: np.ndarray) -> np.ndarray:
 
 @pytest.mark.parametrize("scan", SCANS, ids=lambda p: p.name)
 def test_masks_match_idc_seg(scan):
+    if scan.name in SEG_SHIFTED:
+        pytest.skip(SEG_SHIFTED[scan.name])
     v = volume(scan)
     segs = seg_masks(scan)
     for m in (m for m in marks_on(scan, v) if m.kind == "nodule"):
@@ -371,6 +385,8 @@ IDC_DIFFERENCES: dict[str, str] = {}  # scan -> why our grouping of outlines dif
 
 @pytest.mark.parametrize("scan", SCANS, ids=lambda p: p.name)
 def test_outline_grouping_matches_idc(scan):
+    if scan.name in SEG_SHIFTED:
+        pytest.skip(SEG_SHIFTED[scan.name])
     # IDC's SEG labels read "Nodule k - Annotation <reader's label>": k is pylidc's grouping.
     idc = {}
     for folder in scan.glob("*/SEG_*"):
@@ -527,3 +543,17 @@ def test_training_nodules_match_luna16(scan):
         centre_vox = np.argwhere(mask.voxels).mean(axis=0) + mask.offset
         ours = np.array(v.origin) + centre_vox * np.array(v.spacing)
         assert any(np.linalg.norm(ours - c) <= r for c, r in theirs), f"no LUNA16 nodule within reach of {ours.round(1)}"
+
+
+@pytest.mark.skipif(not (ROOT / "lidc_idri" / "LIDC-IDRI-0123").exists(), reason="LIDC-IDRI-0123 not downloaded")
+def test_seg_shift_is_exactly_two_slices():
+    """The 0123 exception, pinned down: every outline's SEG is our mask moved up exactly two slices."""
+    scan = ROOT / "lidc_idri" / "LIDC-IDRI-0123"
+    v = volume(scan)
+    segs = seg_masks(scan)
+    for m in (m for m in marks_on(scan, v) if m.kind == "nodule"):
+        ours = outline_mask(m, v).full(v.hu.shape)
+        ks = np.nonzero(ours.any(axis=(1, 2)))[0]
+        (z_seg, frames), = segs[m.label]
+        assert np.allclose(z_seg, v.origin[0] + (ks + 2) * v.spacing[0], atol=1e-3), f"{m.label}: not a two-slice shift"
+        assert [int(f.sum()) for f in frames] == [int(ours[k].sum()) for k in ks], f"{m.label}: pixel counts differ"

@@ -76,6 +76,8 @@ ALL_CTS = [ct for p in sorted(REPO.glob("data/lidc_idri/LIDC-IDRI-*")) for _, ct
 @pytest.mark.parametrize("ct", ALL_CTS, ids=lambda p: p.parents[1].name)
 def test_matches_simpleitk_reader(ct):
     ours = load_ct_series(ct)
+    if "" in ours.sop_uids:
+        pytest.skip("SimpleITK assumes evenly spaced slices; a seam scan is checked by test_seam_scan_0123")
     image = sitk.ReadImage(sitk.ImageSeriesReader.GetGDCMSeriesFileNames(str(ct), ours.series_uid))
     direction = np.array(image.GetDirection()).reshape(3, 3)          # column a: where index axis a points (x, y, z)
     assert np.allclose(np.abs(direction), np.eye(3), atol=1e-6), "not an axis-aligned scan"
@@ -90,3 +92,37 @@ def test_matches_simpleitk_reader(ct):
     x, y, z = image.TransformIndexToPhysicalPoint(first)
     assert np.allclose((z, y, x), ours.origin, atol=1e-3), f"SimpleITK puts it at {(z, y, x)}, we say {ours.origin}"
     assert ours.flipped == bool(reverse)
+
+
+# --- A scan with a seam (step L1). LUNA16 keeps LIDC-IDRI-0123: 218 slices 1.25 mm apart, then at the feet end
+# gaps of 0.5 / 0.75 / 0.5 mm and 15 slices on a grid shifted 0.5 mm. Checks agreed before the code: the real
+# slices on the main grid equal the DICOM pixels bit for bit (including the one at -286.5 mm, which the
+# extended grid lands on), and every interpolated voxel lies between the two real slices it came from.
+
+import pydicom  # noqa: E402
+
+from pneuma_pipeline.load import to_hu  # noqa: E402
+
+SEAM = sorted(REPO.glob("data/lidc_idri/LIDC-IDRI-0123/*/CT_*"))
+
+
+@pytest.mark.skipif(not SEAM, reason="LIDC-IDRI-0123 is not downloaded into data/")
+def test_seam_scan_0123():
+    vol = load_ct_series(SEAM[0])
+    dicom = {str(d.SOPInstanceUID): d for d in (pydicom.dcmread(p) for p in SEAM[0].glob("*.dcm"))}
+    z_real = np.array(sorted(float(d.ImagePositionPatient[2]) for d in dicom.values()))
+    by_z = sorted(dicom.values(), key=lambda d: float(d.ImagePositionPatient[2]))
+    grid = vol.origin[0] + vol.spacing[0] * np.arange(vol.hu.shape[0])
+    assert vol.spacing[0] == pytest.approx(1.25) and vol.hu.shape[0] == 234
+    real = [k for k, u in enumerate(vol.sop_uids) if u]
+    assert len(real) == 219                                       # the 218-slice run plus the slice at -286.5
+    for k in real:                                                # real slices: exact copies at their own z
+        d = dicom[vol.sop_uids[k]]
+        assert float(d.ImagePositionPatient[2]) == pytest.approx(grid[k], abs=1e-3)
+        assert np.array_equal(vol.hu[k], to_hu(d))
+    assert vol.sop_uids[int(np.argmin(np.abs(grid + 286.5)))] != ""   # -286.5 mm is a real slice, kept exactly
+    for k in (k for k, u in enumerate(vol.sop_uids) if not u):    # interpolated: between the slices around it
+        hi = int(np.searchsorted(z_real, grid[k]))
+        below, above = to_hu(by_z[hi - 1]), to_hu(by_z[hi])
+        assert z_real[hi - 1] < grid[k] < z_real[hi]
+        assert np.all(vol.hu[k] >= np.minimum(below, above) - 1e-3) and np.all(vol.hu[k] <= np.maximum(below, above) + 1e-3)

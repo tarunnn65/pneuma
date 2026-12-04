@@ -1,7 +1,7 @@
 """Checks for the resampler (step R2). They need the local scans and XML in data/.
 
 Acceptance checks, agreed before the code, at 1 mm cubes (the likely viewer grid) and at nnDetection's
-predicted target, on the 7 LUNA16-eligible scans:
+predicted target, on the local scans in LUNA16:
   1. matches SciPy: map_coordinates, a separate library, evaluated at the same mm positions gives the same
      CT (linear) and labels (nearest: identical except voxels exactly on a tie, which may break either way;
      first agreed as 99.9% agreement, which failed on 0033's 454-voxel nodule with 2 tie voxels);
@@ -26,7 +26,7 @@ from pneuma_pipeline.annotations import consensus_labels, find_ct_xml, group_mar
 from pneuma_pipeline.load import CTVolume, load_ct_series
 from pneuma_pipeline.nndet import case_ids
 from pneuma_pipeline.resample import resample, resample_labels
-from pneuma_pipeline.spacing import eligible, read_spacing
+from pneuma_pipeline.spacing import luna16_subsets
 
 DATA = Path(__file__).parents[2] / "data"
 pytestmark = pytest.mark.skipif(not (DATA / "lidc_idri").exists(), reason="local data not found")
@@ -36,7 +36,7 @@ TARGETS = {"1mm": (1.0, 1.0, 1.0), "nndet": (1.25, 0.703125, 0.703125)}
 def eligible_cts() -> dict[str, Path]:
     if not (DATA / "lidc_idri").exists():
         return {}
-    luna16 = {s.uid for s in eligible(read_spacing())}
+    luna16 = set(luna16_subsets())
     cts = {case: ct for p in sorted((DATA / "lidc_idri").iterdir()) if p.is_dir() for case, ct in case_ids(p)}
     return {case: ct for case, ct in cts.items() if ct.name.removeprefix("CT_") in luna16}
 

@@ -27,7 +27,7 @@ import SimpleITK as sitk
 
 from pneuma_pipeline.annotations import consensus_labels, find_ct_xml, group_marks, read_lidc_xml, to_volume
 from pneuma_pipeline.load import CTVolume, load_ct_series
-from pneuma_pipeline.spacing import eligible, read_spacing
+from pneuma_pipeline.spacing import luna16_subsets, read_spacing
 
 TASK = "Task100_Pneuma"     # 100 keeps clear of nnDetection's own task numbers (its LUNA16 task is 016)
 AXIAL = (1, 0, 0, 0, 1, 0, 0, 0, 1)  # direction cosines of a standard axial scan: array axes = patient axes
@@ -75,18 +75,18 @@ def case_ids(patient_dir: Path) -> list[tuple[str, Path]]:
 def export(scans_dir: Path, xml_dir: Path, task_dir: Path) -> list[str]:
     """Run steps C1-C4 on every LUNA16-eligible scan and write the nnDetection task. Returns the cases written.
 
-    Eligibility comes from the spacing table, so there's one rule in one place: it judges slice thickness,
-    which is the rule that reproduces LUNA16's 888 scans (slice spacing would let 3 overlapping scans in).
+    A scan is eligible if it's in LUNA16's own list of 888 (spacing.luna16_subsets), so training and evaluation
+    use exactly LUNA16's scans. (The published thickness rule gives 888 too, but swaps one scan: see eligible.)
     """
     table = {s.uid: s for s in read_spacing()}
-    luna16 = {s.uid for s in eligible(list(table.values()))}
+    luna16 = set(luna16_subsets())
     write_dataset_json(task_dir)
     written = []
     for patient in sorted(p for p in Path(scans_dir).iterdir() if p.is_dir()):
         for case_id, ct in case_ids(patient):
             uid = ct.name.removeprefix("CT_")
             if uid not in luna16:   # checked before loading, so skipped scans cost nothing
-                why = f"{table[uid].thickness:g} mm slices" if uid in table else "not in the spacing table"
+                why = f"not in LUNA16 ({table[uid].thickness:g} mm slices)" if uid in table else "not in the spacing table"
                 print(f"{case_id}: skipped, {why}")
                 continue
             volume = load_ct_series(ct)

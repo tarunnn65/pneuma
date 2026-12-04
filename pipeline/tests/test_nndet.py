@@ -24,8 +24,8 @@ DATA = Path(__file__).parents[2] / "data"
 LUNA = DATA / "luna16" / "annotations.csv"
 pytestmark = pytest.mark.skipif(not (DATA / "lidc_idri").exists() or not LUNA.exists(), reason="local data not found")
 
-CASES = [f"LIDC-IDRI-{n:04d}_s0" for n in (1, 33, 69, 142, 188, 195, 199, 316, 352, 403, 415, 485, 503,
-                                            668, 781, 782, 792, 906, 978, 996)]  # the 20 LUNA16-eligible ones
+CASES = [f"LIDC-IDRI-{n:04d}_s0" for n in (1, 33, 69, 123, 142, 188, 195, 199, 316, 352, 403, 415, 485, 503,
+                                            668, 781, 782, 792, 906, 978, 996)]  # the 21 local scans in LUNA16
 
 
 @pytest.fixture(scope="module")

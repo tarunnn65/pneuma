@@ -17,6 +17,7 @@ from pathlib import Path
 import numpy as np
 
 CSV = resources.files(__package__) / "lidc_spacing.csv"
+LUNA16 = resources.files(__package__) / "luna16_subsets.csv"   # LUNA16's official scans and their subsets
 MAX_SLICE_MM = 2.5   # LUNA16 drops thicker slices; the nnDetection export uses this filter too
 ANISOTROPY = 3       # nnDetection's anisotropy_threshold (planning/experiment/base.py)
 
@@ -63,8 +64,24 @@ def read_spacing(path=CSV) -> list[Series]:
                    thickness=float(r["thickness_mm"]), regular=r["regular"] == "True") for r in rows]
 
 
+def luna16_subsets() -> dict[str, int]:
+    """LUNA16's own scan list: series UID -> the official subset (0-9) it belongs to, 888 scans.
+
+    Read from the zip listings on LUNA16's Zenodo records (3723295 for subsets 0-6, 4121926 for 7-9) on
+    2026-12-04; each subset's list matched a SHA-256 computed on Zenodo's page (the hashes are in the tests).
+    This, not eligible(), decides which scans Pneuma trains and evaluates on.
+    """
+    with LUNA16.open() as f:
+        return {r["seriesuid"]: int(r["subset"]) for r in csv.DictReader(f)}
+
+
 def eligible(series: list[Series], by: str = "thickness") -> list[Series]:
-    """LUNA16's filter: regular slices, and slices no thicker than 2.5 mm, judged by thickness or spacing."""
+    """LUNA16's published filter: regular slices, and slices no thicker than 2.5 mm, by thickness or spacing.
+
+    Kept for reference. By thickness it gives 888 scans, but not LUNA16's 888: it includes LIDC-IDRI-0107,
+    which LUNA16 left out for a reason I can't see in the metadata, and excludes 0123, which LUNA16 kept even
+    though its slices have a seam (see load.seam_grid). Use luna16_subsets() for the real list.
+    """
     def size(s: Series) -> float:
         return s.thickness if by == "thickness" else s.spacing[0]
     return [s for s in series if s.regular and size(s) <= MAX_SLICE_MM + 1e-3]   # 2.5 mm can read as 2.5000001

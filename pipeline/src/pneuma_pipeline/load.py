@@ -107,6 +107,47 @@ def slice_spacing(slices: list[Dataset]) -> float:
     return float(gaps.mean())
 
 
+def seam_grid(z: np.ndarray) -> tuple[float, np.ndarray]:
+    """A regular grid for slices whose gaps are uneven only beyond one end of their longest even run.
+
+    LUNA16 keeps one such scan (LIDC-IDRI-0123): 218 slices 1.25 mm apart, then at the feet end a seam of
+    0.5 / 0.75 / 0.5 mm gaps and 15 more slices on a grid shifted 0.5 mm. The grid is the long run's, extended
+    over the end piece as far as real slices reach. Anything else uneven (gaps in the middle, seams at both
+    ends) still raises: I'd rather refuse a scan than guess its geometry. z must be sorted.
+    """
+    gaps = np.diff(z)
+    runs, start = [], 0
+    for i in range(1, len(gaps) + 1):
+        if i == len(gaps) or abs(gaps[i] - gaps[start]) > GAP_TOLERANCE_MM:
+            runs.append((start, i))   # gaps start..i-1, so slices start..i are evenly spaced
+            start = i
+    a, b = max(runs, key=lambda r: r[1] - r[0])
+    if a > 0 and b < len(z) - 1:
+        raise ValueError(f"uneven slice gaps on both sides of the longest even run (slices {a}-{b} of {len(z)})")
+    dz = float(gaps[a:b].mean())
+    below = int(np.floor((z[a] - z[0]) / dz + 1e-6))    # grid points that still lie inside the scan
+    above = int(np.floor((z[-1] - z[b]) / dz + 1e-6))
+    return dz, z[a] + dz * np.arange(-below, b - a + 1 + above)
+
+
+def onto_grid(z: np.ndarray, hu: np.ndarray, uids: list[str], grid: np.ndarray) -> tuple[np.ndarray, list[str]]:
+    """Each grid position's slice: the real slice there (within 0.001 mm) copied exactly, otherwise linear
+    interpolation along z between the two real slices around it. Interpolated slices aren't DICOM slices,
+    so their SOP UID is "" and no annotation can ever be matched to one."""
+    out, out_uids = [], []
+    for g in grid:
+        i = int(np.argmin(np.abs(z - g)))
+        if abs(z[i] - g) < 1e-3:
+            out.append(hu[i])
+            out_uids.append(uids[i])
+            continue
+        hi = int(np.searchsorted(z, g))
+        w = (g - z[hi - 1]) / (z[hi] - z[hi - 1])
+        out.append(((1 - w) * hu[hi - 1] + w * hu[hi]).astype(np.float32))
+        out_uids.append("")
+    return np.stack(out), out_uids
+
+
 def to_hu(ds: Dataset) -> np.ndarray:
     """Convert one slice's stored pixel values to Hounsfield units.
 
@@ -122,21 +163,31 @@ def load_ct_series(folder: Path) -> CTVolume:
     Pseudocode:
         slices = read_slices(folder)
         slices = sort_slices(slices)
-        dz     = slice_spacing(slices)
+        dz     = slice_spacing(slices)   (a seam at one end: seam_grid + onto_grid instead)
         dy, dx = in-plane pixel spacing from the header
         hu     = stack to_hu(s) for every s in slices      -> shape (z, y, x)
         origin = position of the first sorted slice, reordered to (z, y, x)
         return CTVolume(hu, (dz, dy, dx), origin, series_uid)
     """
     slices = sort_slices(read_slices(folder))
-    dz = slice_spacing(slices)
+    z = np.array([float(s.ImagePositionPatient[2]) for s in slices])
+    try:
+        dz, grid = slice_spacing(slices), None
+    except ValueError as err:
+        if not str(err).startswith("uneven slice gaps"):
+            raise
+        dz, grid = seam_grid(z)   # raises unless the unevenness is a seam at one end
 
     # PixelSpacing is [distance between rows, distance between columns] = [y, x].
     dy, dx = (float(v) for v in slices[0].PixelSpacing)
 
     hu = np.stack([to_hu(s) for s in slices])  # new axis 0 is z
+    uids = [str(s.SOPInstanceUID) for s in slices]
 
     x0, y0, z0 = (float(v) for v in slices[0].ImagePositionPatient)
+    if grid is not None:
+        hu, uids = onto_grid(z, hu, uids, grid)
+        z0 = float(grid[0])
 
     flipped = orientation(slices[0]) == "rotated"
     if flipped:
@@ -151,6 +202,6 @@ def load_ct_series(folder: Path) -> CTVolume:
         spacing=(dz, dy, dx),
         origin=(z0, y0, x0),
         series_uid=str(slices[0].SeriesInstanceUID),
-        sop_uids=tuple(str(s.SOPInstanceUID) for s in slices),
+        sop_uids=tuple(uids),
         flipped=flipped,
     )
